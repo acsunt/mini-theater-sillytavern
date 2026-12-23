@@ -2,8 +2,10 @@
   "name": "mini-theater-sillytavern-extension",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "description": "SillyTavern extension for browsing and sending Mini Theater content",
   "scripts": {
-    "check": "node --check index.js"
+    "check": "node --check index.js",
+    "test": "node --test test/index.test.js"
   }
 }

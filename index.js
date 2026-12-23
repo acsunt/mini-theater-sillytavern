@@ -8,6 +8,7 @@
   const WORLD_KEY = 'xjc-chajian.guest-world';
   const USER_KEY = 'xjc-chajian.guest-user';
   const CACHE_PREFIX = 'xjc-chajian.plays-cache.v1:';
+  const PENDING_PREFIX = 'xjc-chajian.plays-pending.v1:';
   const DEFAULT_API = 'https://mini-theater-review-loop.pages.dev';
   const DISPLAY_NAME = '不知名小剧场';
   const DEFAULT_SETTINGS = {
@@ -34,6 +35,9 @@
   let searchText = '';
   let categoryFilter = '';
   let allPlays = [];
+  let pendingPlays = null;
+  let pendingVersion = '';
+  let pendingUpdateCount = 0;
   let cacheVersion = '';
   let cacheScope = '';
   let loading = false;
@@ -157,6 +161,11 @@
     return `${CACHE_PREFIX}${encodeURIComponent(`${String(settings.apiBaseUrl || DEFAULT_API).replace(/\/$/, '')}|${w?.id ?? w?.name ?? ''}|${username()}`)}`;
   }
 
+  function pendingKey() {
+    const key = cacheKey().slice(CACHE_PREFIX.length);
+    return `${PENDING_PREFIX}${key}`;
+  }
+
   function readCache() {
     try {
       const parsed = JSON.parse(storage.getItem(cacheKey()) || 'null');
@@ -168,15 +177,56 @@
     }
   }
 
+  function readPending() {
+    try {
+      const parsed = JSON.parse(storage.getItem(pendingKey()) || 'null');
+      if (!parsed || !Array.isArray(parsed.items)) return null;
+      return parsed;
+    } catch {
+      storage.removeItem(pendingKey());
+      return null;
+    }
+  }
+
   function writeCache(items, version = cacheVersion) {
     const payload = { version: String(version || ''), fetchedAt: Date.now(), items };
-    try { storage.setItem(cacheKey(), JSON.stringify(payload)); } catch { /* cache is optional */ }
-    cacheVersion = payload.version;
-    cacheScope = cacheKey();
+    let saved = true;
+    try { storage.setItem(cacheKey(), JSON.stringify(payload)); } catch { saved = false; }
+    if (saved) {
+      cacheVersion = payload.version;
+      cacheScope = cacheKey();
+    }
+    return saved;
+  }
+
+  function writePending(items, version, count) {
+    const payload = { baseVersion: String(cacheVersion || ''), version: String(version || ''), fetchedAt: Date.now(), count, items };
+    try { storage.setItem(pendingKey(), JSON.stringify(payload)); } catch { /* pending cache is optional */ }
+  }
+
+  function clearPending() {
+    pendingPlays = null;
+    pendingVersion = '';
+    pendingUpdateCount = 0;
+    try { storage.removeItem(pendingKey()); } catch { /* pending cache is optional */ }
+  }
+
+  function restorePending() {
+    const pending = readPending();
+    if (!pending || String(pending.baseVersion || '') !== String(cacheVersion || '')) {
+      try { storage.removeItem(pendingKey()); } catch { /* pending cache is optional */ }
+      return;
+    }
+    pendingPlays = pending.items;
+    pendingVersion = pending.version || '';
+    pendingUpdateCount = Number.isFinite(Number(pending.count))
+      ? Number(pending.count)
+      : countNewPlays(allPlays, pending.items);
   }
 
   function clearContentCache() {
     allPlays = [];
+    clearPending();
     cacheVersion = '';
     cacheScope = '';
     panel?.removeAttribute('data-items');
@@ -199,6 +249,40 @@
 
   function categories() {
     return [...new Set(allPlays.flatMap((play) => String(play.category || '未分类').split('|').map((item) => item.trim()).filter(Boolean)))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+  }
+
+  function hasPendingUpdate() {
+    return Array.isArray(pendingPlays);
+  }
+
+  function pendingLabel() {
+    return pendingUpdateCount > 0 ? `+${pendingUpdateCount}` : '更新';
+  }
+
+  function countNewPlays(current, next) {
+    const ids = new Set(current.map((play) => String(play.id)));
+    return next.filter((play) => !ids.has(String(play.id))).length;
+  }
+
+  function playSignature(play) {
+    return JSON.stringify(play);
+  }
+
+  function hasPlayChanges(current, next) {
+    if (current.length !== next.length) return true;
+    const currentById = new Map(current.map((play) => [String(play.id), play]));
+    return next.some((play) => playSignature(currentById.get(String(play.id))) !== playSignature(play));
+  }
+
+  function mergePendingPlays() {
+    if (!Array.isArray(pendingPlays)) return;
+    const cachedById = new Map(allPlays.map((play) => [String(play.id), play]));
+    const merged = pendingPlays.map((play) => ({ ...cachedById.get(String(play.id)), ...play }));
+    if (!writeCache(merged, pendingVersion || cacheVersion)) return;
+    allPlays = merged;
+    clearPending();
+    currentPage = 1;
+    render();
   }
 
   function listSummary(play) {
@@ -354,6 +438,7 @@
       html('span', { class: 'xjc-world', text: world()?.name || '' }),
       username() ? html('span', { class: 'xjc-user', text: username(), title: username() }) : null,
       token() ? html('button', { class: 'xjc-icon-button', type: 'button', 'data-action': 'logout', 'aria-label': '切换账号', title: '切换账号' }, [html('span', { class: 'fa-solid fa-right-from-bracket', 'aria-hidden': 'true' })]) : null,
+      hasPendingUpdate() ? html('button', { class: 'xjc-update-badge', type: 'button', 'data-action': 'apply-updates', 'aria-label': pendingUpdateCount > 0 ? `有 ${pendingUpdateCount} 篇新小剧场，点击显示` : '有小剧场更新，点击显示', title: '点击显示更新' }, [html('span', { text: pendingLabel() })]) : null,
       html('button', { class: 'xjc-icon-button', type: 'button', 'data-action': 'close', 'aria-label': '关闭', title: '关闭' }, [html('span', { text: '×', 'aria-hidden': 'true' })]),
     ].filter(Boolean));
     panel.append(title);
@@ -447,6 +532,7 @@
       allPlays = cached.items;
       cacheVersion = cached.version || '';
       cacheScope = cacheKey();
+      restorePending();
       panel.dataset.loaded = '1';
       panel.dataset.items = '1';
       render();
@@ -461,6 +547,7 @@
       allPlays = cached.items;
       cacheVersion = cached.version || '';
       cacheScope = cacheKey();
+      restorePending();
       panel.dataset.loaded = '1';
       panel.dataset.items = '1';
       render();
@@ -482,25 +569,42 @@
     try {
       let check = null;
       try { check = await api.check(cacheVersion); } catch { /* fallback to cached content when available */ }
-      if (!force && !check && allPlays.length) {
+      if (!force && !check && cacheScope === cacheKey()) {
         panel.dataset.loaded = '1';
         panel.dataset.items = '1';
         message('暂时无法检查更新，当前显示已缓存内容。', 'info');
         fallbackMessage = '暂时无法检查更新，当前显示已缓存内容。';
         return;
       }
-      if (!force && check && !check.changed && allPlays.length) {
+      if (!force && check && !check.changed && cacheScope === cacheKey()) {
+        clearPending();
         panel.dataset.loaded = '1';
         panel.dataset.items = '1';
         return;
       }
       const data = await api.plays(Boolean(check?.fresh));
-      allPlays = normalizePlayList(data);
-      cacheVersion = String(check?.version || cacheVersion || '');
-      writeCache(allPlays, cacheVersion);
-      panel.dataset.loaded = '1';
-      panel.dataset.items = '1';
-      currentPage = 1;
+      const nextPlays = normalizePlayList(data);
+      const nextVersion = String(check?.version || data?.version || cacheVersion || '');
+      if (force || cacheScope !== cacheKey()) {
+        allPlays = nextPlays;
+        cacheVersion = nextVersion;
+        if (!writeCache(allPlays, cacheVersion)) message('缓存保存失败，本次内容仅暂存于当前会话。', 'error');
+        clearPending();
+        panel.dataset.loaded = '1';
+        panel.dataset.items = '1';
+        currentPage = 1;
+      } else if (hasPlayChanges(allPlays, nextPlays)) {
+        pendingPlays = nextPlays;
+        pendingVersion = nextVersion;
+        pendingUpdateCount = countNewPlays(allPlays, nextPlays);
+        writePending(pendingPlays, pendingVersion, pendingUpdateCount);
+        panel.dataset.loaded = '1';
+        panel.dataset.items = '1';
+      } else {
+        clearPending();
+        panel.dataset.loaded = '1';
+        panel.dataset.items = '1';
+      }
     } catch (error) {
       if (allPlays.length) {
         panel.dataset.loaded = '1';
@@ -593,6 +697,7 @@
     const action = button.dataset.action;
     try {
       if (action === 'close') closePanel();
+      else if (action === 'apply-updates') mergePendingPlays();
       else if (action === 'back') {
         if (detailHistoryActive) history.back();
         else { currentPlay = null; detailLoading = false; detailError = ''; render(); }

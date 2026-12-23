@@ -54,7 +54,20 @@
 .xjc-icon-button { display: grid; place-items: center; min-width: 34px; min-height: 34px; margin-left: auto; padding: 4px 8px; color: var(--xjc-text); font-size: 1.1em; line-height: 1; }
 .xjc-icon-button:hover, .xjc-icon-button:focus-visible { color: var(--xjc-accent); border-color: var(--xjc-accent); }
 .xjc-icon-button > span { color: currentColor; }
-.xjc-header .xjc-icon-button + .xjc-icon-button { margin-left: 0; }
+.xjc-update-badge {
+  flex: 0 0 auto;
+  min-width: 34px;
+  height: 26px;
+  padding: 2px 8px;
+  border: 1px solid var(--xjc-accent);
+  border-radius: 999px;
+  background: var(--xjc-accent);
+  color: #111;
+  font-size: .85em;
+  font-weight: 700;
+  cursor: pointer;
+}
+.xjc-update-badge:hover, .xjc-update-badge:focus-visible { filter: brightness(1.08); }
 .xjc-toolbar { display: flex; flex-wrap: nowrap; align-items: stretch; min-width: 0; margin-bottom: 10px; }
 .xjc-toolbar input { min-width: 0; flex: 1 1 auto; }
 .xjc-toolbar select {
