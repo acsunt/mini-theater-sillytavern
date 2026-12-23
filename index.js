@@ -6,6 +6,8 @@
   const BALL_ID = 'xjc-chajian-floating-ball';
   const TOKEN_KEY = 'xjc-chajian.guest-token';
   const WORLD_KEY = 'xjc-chajian.guest-world';
+  const USER_KEY = 'xjc-chajian.guest-user';
+  const CACHE_PREFIX = 'xjc-chajian.plays-cache.v1:';
   const DEFAULT_API = 'https://mini-theater-review-loop.pages.dev';
   const DISPLAY_NAME = '不知名小剧场';
   const DEFAULT_SETTINGS = {
@@ -26,6 +28,10 @@
   let currentPlay = null;
   let currentPage = 1;
   let searchText = '';
+  let categoryFilter = '';
+  let allPlays = [];
+  let cacheVersion = '';
+  let cacheScope = '';
   let loading = false;
   let sendBusy = false;
   let disposed = false;
@@ -134,11 +140,87 @@
   function setSession(data) {
     if (data?.token) storage.setItem(TOKEN_KEY, data.token);
     if (data?.world) storage.setItem(WORLD_KEY, JSON.stringify(data.world));
+    if (data?.username) storage.setItem(USER_KEY, data.username);
   }
 
+  function username() {
+    return storage.getItem(USER_KEY) || '';
+  }
+
+  function cacheKey() {
+    const w = world();
+    return `${CACHE_PREFIX}${encodeURIComponent(`${String(settings.apiBaseUrl || DEFAULT_API).replace(/\/$/, '')}|${w?.id ?? w?.name ?? ''}|${username()}`)}`;
+  }
+
+  function readCache() {
+    try {
+      const parsed = JSON.parse(storage.getItem(cacheKey()) || 'null');
+      if (!parsed || !Array.isArray(parsed.items)) return null;
+      return parsed;
+    } catch {
+      storage.removeItem(cacheKey());
+      return null;
+    }
+  }
+
+  function writeCache(items, version = cacheVersion) {
+    const payload = { version: String(version || ''), fetchedAt: Date.now(), items };
+    try { storage.setItem(cacheKey(), JSON.stringify(payload)); } catch { /* cache is optional */ }
+    cacheVersion = payload.version;
+    cacheScope = cacheKey();
+  }
+
+  function clearContentCache() {
+    allPlays = [];
+    cacheVersion = '';
+    cacheScope = '';
+    panel?.removeAttribute('data-items');
+  }
+
+  function normalizePlayList(data) {
+    return Array.isArray(data) ? data : (data?.items || data?.plays || []);
+  }
+
+  function visiblePlays() {
+    const query = searchText.trim().toLowerCase();
+    return allPlays.filter((play) => {
+      const categories = String(play.category || '').split('|').map((item) => item.trim()).filter(Boolean);
+      if (categoryFilter && !categories.includes(categoryFilter)) return false;
+      if (!query) return true;
+      return [play.title, play.authorName, play.category, play.summary, play.contentPreview]
+        .some((value) => String(value || '').toLowerCase().includes(query));
+    });
+  }
+
+  function categories() {
+    return [...new Set(allPlays.flatMap((play) => String(play.category || '未分类').split('|').map((item) => item.trim()).filter(Boolean)))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+  }
+
+  function renderList() {
+    const list = panel?.querySelector('[data-list]');
+    if (!list) return;
+    const items = visiblePlays();
+    const pageSize = 30;
+    const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
+    currentPage = Math.min(currentPage, totalPages);
+    const pageItems = items.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+    list.replaceChildren(...pageItems.map((play) => html('button', { class: 'xjc-card', type: 'button', 'data-play-id': play.id }, [
+      html('strong', { text: play.title || `未命名${DISPLAY_NAME}` }),
+      html('span', { text: [play.authorName, play.category].filter(Boolean).join(' · ') }),
+      html('small', { text: play.summary || play.contentPreview || '' }),
+    ])));
+    if (!pageItems.length) list.append(html('p', { class: 'xjc-muted', text: '暂无内容' }));
+    if (totalPages > 1) list.append(html('div', { class: 'xjc-pager' }, [
+      html('button', { type: 'button', 'data-action': 'previous-page', disabled: currentPage === 1, text: '‹' }),
+      html('span', { text: `${currentPage} / ${totalPages}` }),
+      html('button', { type: 'button', 'data-action': 'next-page', disabled: currentPage === totalPages, text: '›' }),
+    ]));
+  }
   function clearSession() {
     storage.removeItem(TOKEN_KEY);
     storage.removeItem(WORLD_KEY);
+    storage.removeItem(USER_KEY);
+    clearContentCache();
   }
 
   async function request(path, options = {}) {
@@ -172,9 +254,10 @@
   const api = {
     defaultWorld: () => request('/api/guest/default-world'),
     me: () => request('/api/guest/me'),
+    check: (lastSeenVersion) => request('/api/plays/check', { method: 'POST', body: JSON.stringify({ lastSeenVersion }) }),
     login: (username, password) => request('/api/guest/login', { method: 'POST', body: JSON.stringify({ username, password }) }),
     logout: () => request('/api/guest/logout', { method: 'POST' }).catch(() => undefined),
-    plays: (page, search) => request(`/api/plays?page=${page}&pageSize=30${search ? `&search=${encodeURIComponent(search)}` : ''}`),
+    plays: (fresh = false) => request(`/api/plays${fresh ? '?fresh=1' : ''}`),
     play: (id) => request(`/api/plays/${encodeURIComponent(id)}`),
   };
 
@@ -202,7 +285,7 @@
     panel.hidden = false;
     if (floatingBall) floatingBall.hidden = true;
     render();
-    if (token() && !panel.dataset.loaded) loadPlays();
+    if (token()) loadPlays();
   }
 
   function closePanel() {
@@ -232,8 +315,10 @@
     const title = html('div', { class: 'xjc-header' }, [
       html('strong', { text: DISPLAY_NAME }),
       html('span', { class: 'xjc-world', text: world()?.name || '' }),
-      html('button', { class: 'xjc-icon-button', type: 'button', 'data-action': 'close', 'aria-label': '关闭', text: '×' }),
-    ]);
+      username() ? html('span', { class: 'xjc-user', text: username(), title: username() }) : null,
+      token() ? html('button', { class: 'xjc-icon-button', type: 'button', 'data-action': 'logout', 'aria-label': '切换账号', title: '切换账号' }, [html('span', { class: 'fa-solid fa-right-from-bracket', 'aria-hidden': 'true' })]) : null,
+      html('button', { class: 'xjc-icon-button', type: 'button', 'data-action': 'close', 'aria-label': '关闭', title: '关闭' }, [html('span', { text: '×', 'aria-hidden': 'true' })]),
+    ].filter(Boolean));
     panel.append(title);
     if (!token()) renderLogin(); else renderBrowser();
   }
@@ -277,15 +362,17 @@
   function renderBrowser() {
     if (currentPlay) renderDetail();
     else {
+      const categoryOptions = [html('option', { value: '', text: '全部分类' }), ...categories().map((category) => html('option', { value: category, text: category }))];
       const toolbar = html('form', { class: 'xjc-toolbar', 'data-form': 'search' }, [
-        html('input', { name: 'search', value: searchText, placeholder: '搜索标题、作者或分类' }),
-        html('button', { class: 'xjc-primary', type: 'submit', text: '搜索' }),
-        html('button', { type: 'button', 'data-action': 'logout', text: '切换账号' }),
+        html('input', { name: 'search', value: searchText, placeholder: '搜索标题、作者或分类', 'aria-label': '搜索小剧场' }),
+        html('select', { name: 'category', value: categoryFilter, 'aria-label': '按分类筛选' }, categoryOptions),
+        html('button', { class: 'xjc-icon-button xjc-search-button', type: 'submit', 'aria-label': '搜索', title: '搜索' }, [html('span', { class: 'fa-solid fa-magnifying-glass', 'aria-hidden': 'true' })]),
       ]);
+      toolbar.querySelector('select').value = categoryFilter;
       panel.append(toolbar, html('div', { class: 'xjc-message', role: 'status' }), html('div', { class: 'xjc-list', 'data-list': '' }));
       if (loading) panel.querySelector('[data-list]').append(html('p', { class: 'xjc-muted', text: '加载中…' }));
       else if (!panel.dataset.loaded) panel.querySelector('[data-list]').append(html('p', { class: 'xjc-muted', text: `正在读取${DISPLAY_NAME}…` }));
-      else if (!panel.dataset.items) panel.querySelector('[data-list]').append(html('p', { class: 'xjc-muted', text: '暂无内容' }));
+      else renderList();
     }
   }
 
@@ -293,7 +380,6 @@
     const play = currentPlay;
     panel.append(html('div', { class: 'xjc-detail-header' }, [
       html('button', { type: 'button', 'data-action': 'back', text: '‹ 返回列表' }),
-      html('button', { type: 'button', 'data-action': 'logout', text: '切换账号' }),
     ]));
     panel.append(html('h2', { text: play.title || `未命名${DISPLAY_NAME}` }));
     panel.append(html('p', { class: 'xjc-meta', text: [play.authorName, play.category].filter(Boolean).join(' · ') }));
@@ -306,30 +392,76 @@
     ]), html('div', { class: 'xjc-message', role: 'status' }));
   }
 
-  async function loadPlays() {
+  async function loadPlays(force = false) {
     if (loading) return;
-    loading = true; panel.dataset.loaded = ''; render();
-    try {
-      const data = await api.plays(currentPage, searchText);
-      const items = Array.isArray(data) ? data : (data?.items || data?.plays || []);
+    if (token() && !username()) {
+      try { setSession(await api.me()); } catch { /* older sessions may not expose username */ }
+    }
+    const cached = readCache();
+    if (!force && cached) {
+      allPlays = cached.items;
+      cacheVersion = cached.version || '';
+      cacheScope = cacheKey();
+      panel.dataset.loaded = '1';
       panel.dataset.items = '1';
-      const list = panel.querySelector('[data-list]');
-      if (list) {
-        list.replaceChildren(...items.map((play) => html('button', { class: 'xjc-card', type: 'button', 'data-play-id': play.id }, [
-          html('strong', { text: play.title || `未命名${DISPLAY_NAME}` }),
-          html('span', { text: [play.authorName, play.category].filter(Boolean).join(' · ') }),
-          html('small', { text: play.summary || play.contentPreview || '' }),
-        ])));
-        if (!items.length) list.append(html('p', { class: 'xjc-muted', text: '暂无内容' }));
+      render();
+      void syncPlays(false);
+      return;
+    }
+    await syncPlays(force);
+  }
+
+  async function syncPlays(force = false) {
+    if (loading) return;
+    loading = true;
+    let fallbackMessage = '';
+    panel.dataset.loaded = '';
+    render();
+    try {
+      let check = null;
+      try { check = await api.check(cacheVersion); } catch { /* fallback to cached content when available */ }
+      if (!force && !check && allPlays.length) {
+        panel.dataset.loaded = '1';
+        panel.dataset.items = '1';
+        message('暂时无法检查更新，当前显示已缓存内容。', 'info');
+        fallbackMessage = '暂时无法检查更新，当前显示已缓存内容。';
+        return;
       }
-    } catch (error) { message(error.message, 'error'); }
-    finally { loading = false; }
+      if (!force && check && !check.changed && allPlays.length) {
+        panel.dataset.loaded = '1';
+        panel.dataset.items = '1';
+        return;
+      }
+      const data = await api.plays(Boolean(check?.fresh));
+      allPlays = normalizePlayList(data);
+      cacheVersion = String(check?.version || cacheVersion || '');
+      writeCache(allPlays, cacheVersion);
+      panel.dataset.loaded = '1';
+      panel.dataset.items = '1';
+      currentPage = 1;
+    } catch (error) {
+      if (allPlays.length) {
+        panel.dataset.loaded = '1';
+        message('网络暂时不可用，当前显示已缓存内容。', 'info');
+      } else message(error.message, 'error');
+    } finally {
+      loading = false;
+      render();
+      if (fallbackMessage) message(fallbackMessage, 'info');
+    }
   }
 
   async function openPlay(id) {
+    const cached = allPlays.find((item) => String(item.id) === String(id));
     message('加载中…');
-    try { currentPlay = await api.play(id); render(); }
-    catch (error) { message(error.message, 'error'); }
+    try {
+      currentPlay = cached?.content ? cached : await api.play(id);
+      if (currentPlay?.content) {
+        allPlays = allPlays.map((item) => String(item.id) === String(id) ? { ...item, ...currentPlay } : item);
+        writeCache(allPlays, cacheVersion);
+      }
+      render();
+    } catch (error) { message(error.message, 'error'); }
   }
 
   function getChatInput() {
@@ -365,8 +497,12 @@
     const action = button.dataset.action;
     try {
       if (action === 'close') closePanel();
-      else if (action === 'back') { currentPlay = null; render(); loadPlays(); }
+      else if (action === 'back') { currentPlay = null; render(); }
       else if (action === 'logout') { await api.logout(); clearSession(); currentPlay = null; panel.dataset.loaded = ''; render(); }
+      else if (action === 'previous-page' || action === 'next-page') {
+        currentPage += action === 'next-page' ? 1 : -1;
+        render();
+      }
       else if (button.dataset.playId) await openPlay(button.dataset.playId);
       else if (action === 'copy') { await navigator.clipboard.writeText(currentPlay.content || currentPlay.contentPreview || ''); message('已复制'); }
       else if (action === 'fill') { fill(currentPlay.content || currentPlay.contentPreview || ''); message('已填入聊天输入框'); }
@@ -381,11 +517,18 @@
       const data = new FormData(form);
       const submit = form.querySelector('button[type="submit"]');
       submit.disabled = true;
-      api.login(String(data.get('username') || '').trim(), String(data.get('password') || '')).then((result) => {
-        setSession(result); panel.dataset.loaded = ''; render(); loadPlays();
+      api.login(String(data.get('username') || '').trim(), String(data.get('password') || '')).then(async (result) => {
+        setSession(result);
+        try { setSession(await api.me()); } catch { /* username is optional for cached content */ }
+        panel.dataset.loaded = '';
+        render();
+        loadPlays();
       }).catch((error) => { message(error.message, 'error'); submit.disabled = false; });
     } else if (form.dataset.form === 'search') {
-      searchText = String(new FormData(form).get('search') || '').trim(); panel.dataset.loaded = ''; loadPlays();
+      searchText = String(new FormData(form).get('search') || '').trim();
+      categoryFilter = String(new FormData(form).get('category') || '').trim();
+      currentPage = 1;
+      render();
     }
   }
 

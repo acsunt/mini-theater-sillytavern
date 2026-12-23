@@ -23,9 +23,9 @@
   padding: 16px;
   border: 1px solid var(--xjc-border);
   border-radius: 12px;
-  background: var(--xjc-panel);
+  background: var(--SmartThemeBodyColor, #222);
   color: var(--xjc-text);
-  opacity: .98;
+  opacity: 1;
   box-shadow: 0 12px 40px rgba(0,0,0,.35);
 }
 
@@ -38,9 +38,12 @@
 .xjc-header { margin-bottom: 14px; }
 .xjc-header strong { font-size: 1.15em; }
 .xjc-world { flex: 1; color: var(--xjc-muted); font-size: .9em; }
-.xjc-icon-button { margin-left: auto; font-size: 1.4em; line-height: 1; }
+.xjc-user { max-width: 110px; overflow: hidden; color: var(--xjc-muted); font-size: .9em; text-overflow: ellipsis; white-space: nowrap; }
+.xjc-icon-button { display: grid; place-items: center; min-width: 34px; min-height: 34px; margin-left: auto; padding: 4px 8px; font-size: 1.1em; line-height: 1; }
+.xjc-header .xjc-icon-button + .xjc-icon-button { margin-left: 0; }
 .xjc-toolbar { align-items: stretch; margin-bottom: 10px; }
 .xjc-toolbar input { min-width: 0; flex: 1; }
+.xjc-toolbar select { max-width: 125px; min-width: 0; }
 .xjc-login { display: grid; gap: 12px; width: min(320px, 100%); margin: 0 auto; text-align: center; }
 .xjc-login > input, .xjc-password-field { width: 100%; justify-self: center; }
 .xjc-login input, .xjc-toolbar input, .xjc-site-label input {
@@ -49,7 +52,7 @@
   box-sizing: border-box;
   border: 1px solid var(--xjc-border);
   border-radius: 9px;
-  background: color-mix(in srgb, var(--xjc-bg) 72%, transparent);
+  background: var(--xjc-bg);
   color: var(--xjc-text);
   padding: 9px 13px;
   text-align: left;
@@ -80,7 +83,10 @@
 .xjc-detail-header { justify-content: space-between; margin-bottom: 12px; }
 .xjc-panel h2 { margin: 8px 0; }
 .xjc-summary { color: var(--xjc-muted); }
-.xjc-content { max-height: 360px; overflow: auto; white-space: pre-wrap; word-break: break-word; padding: 10px; border: 1px solid var(--xjc-border); border-radius: 8px; background: rgba(0,0,0,.12); font: inherit; }
+.xjc-pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 12px 0 4px; }
+.xjc-pager button { min-width: 34px; min-height: 32px; border: 1px solid var(--xjc-border); border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
+.xjc-pager button:disabled { cursor: default; opacity: .45; }
+.xjc-content { max-height: 360px; overflow: auto; white-space: pre-wrap; word-break: break-word; padding: 10px; border: 1px solid var(--xjc-border); border-radius: 8px; background: var(--xjc-bg); font: inherit; }
 .xjc-actions { flex-wrap: wrap; margin-top: 10px; }
 .xjc-message { min-height: 1.3em; margin: 8px 0; color: var(--xjc-muted); }
 .xjc-message[data-kind="error"] { color: #ff8e8e; }
