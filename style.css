@@ -52,7 +52,7 @@
   box-sizing: border-box;
   border: 1px solid var(--xjc-border);
   border-radius: 9px;
-  background: var(--xjc-bg);
+  background: var(--SmartThemeBodyColor, #222);
   color: var(--xjc-text);
   padding: 9px 13px;
   text-align: left;
