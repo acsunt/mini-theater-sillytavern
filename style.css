@@ -12,8 +12,11 @@
 .xjc-panel {
   position: fixed;
   z-index: 10000;
-  right: 24px;
-  bottom: 84px;
+  top: 50%;
+  left: 50%;
+  right: auto;
+  bottom: auto;
+  transform: translate(-50%, -50%);
   width: min(440px, calc(100vw - 32px));
   max-height: min(720px, calc(100vh - 110px));
   overflow: auto;
@@ -37,8 +40,8 @@
 .xjc-icon-button { margin-left: auto; font-size: 1.4em; line-height: 1; }
 .xjc-toolbar { align-items: stretch; margin-bottom: 10px; }
 .xjc-toolbar input { min-width: 0; flex: 1; }
-.xjc-login { display: grid; gap: 10px; width: min(330px, 100%); margin: 12vh auto 0; }
-.xjc-login input { width: 100%; box-sizing: border-box; }
+.xjc-login { display: grid; gap: 10px; width: min(260px, 100%); margin: 0 auto; text-align: center; }
+.xjc-login input { width: 100%; box-sizing: border-box; text-align: center; }
 .xjc-login .xjc-primary { width: 150px; justify-self: center; }
 .xjc-settings { display: grid; gap: 10px; }
 .xjc-login button, .xjc-toolbar button, .xjc-actions button, .xjc-detail-header button, .xjc-settings button, .xjc-icon-button {
@@ -71,7 +74,7 @@
 .xjc-floating-ball svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .xjc-floating-ball:hover, .xjc-floating-ball:focus-visible { outline: 2px solid var(--SmartThemeEmColor, #7eb6ff); }
 @media (max-width: 600px) {
-  .xjc-panel { right: 8px; bottom: 70px; width: calc(100vw - 16px); max-height: calc(100vh - 90px); }
+  .xjc-panel { top: 50%; left: 50%; right: auto; bottom: auto; transform: translate(-50%, -50%); width: calc(100vw - 16px); max-height: calc(100vh - 90px); }
   .xjc-toolbar { flex-wrap: wrap; }
   .xjc-toolbar input { flex-basis: 100%; }
 }

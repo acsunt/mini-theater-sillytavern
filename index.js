@@ -340,7 +340,7 @@
   function createBall() {
     if (floatingBall) return;
     floatingBall = html('button', { id: BALL_ID, class: 'xjc-floating-ball', type: 'button', 'aria-label': '打开小剧场', title: '小剧场' });
-    floatingBall.innerHTML = '<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 5 28.8 16.2 41 17.3 31.8 25.3 34.6 37.2 24 31 13.4 37.2 16.2 25.3 7 17.3 19.2 16.2Z"/><path d="M18 21h12M18 26h8"/></svg>';
+    floatingBall.innerHTML = '<svg viewBox="0 0 48 48" aria-hidden="true"><g transform="translate(0 3)"><path d="M24 5 28.8 16.2 41 17.3 31.8 25.3 34.6 37.2 24 31 13.4 37.2 16.2 25.3 7 17.3 19.2 16.2Z"/><path d="M18 21h12M18 26h8"/></g></svg>';
     floatingBall.style.right = `${Math.max(8, Number(settings.floatingBallPosition.right) || 20)}px`;
     floatingBall.style.bottom = `${Math.max(8, Number(settings.floatingBallPosition.bottom) || 24)}px`;
     floatingBall.addEventListener('click', openPanel);
