@@ -201,6 +201,14 @@
     return [...new Set(allPlays.flatMap((play) => String(play.category || '未分类').split('|').map((item) => item.trim()).filter(Boolean)))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
   }
 
+  function listSummary(play) {
+    const summary = String(play.summary || '').trim();
+    const content = String(play.content || '').trim();
+    const preview = String(play.contentPreview || '').trim();
+    if (!summary || summary === content || summary === preview) return '暂无简介';
+    return summary;
+  }
+
   function renderList() {
     const list = panel?.querySelector('[data-list]');
     if (!list) return;
@@ -212,7 +220,7 @@
     list.replaceChildren(...pageItems.map((play) => html('button', { class: 'xjc-card', type: 'button', 'data-play-id': play.id }, [
       html('strong', { text: play.title || `未命名${DISPLAY_NAME}` }),
       html('span', { text: [play.authorName, play.category].filter(Boolean).join(' · ') }),
-      html('small', { text: play.summary || '暂无简介' }),
+      html('small', { text: listSummary(play) }),
     ])));
     if (!pageItems.length) list.append(html('p', { class: 'xjc-muted', text: '暂无内容' }));
     if (totalPages > 1) list.append(html('div', { class: 'xjc-pager' }, [
