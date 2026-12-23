@@ -26,6 +26,10 @@
   let wandEntry;
   let wandObserver;
   let currentPlay = null;
+  let detailLoading = false;
+  let detailError = '';
+  let panelHistoryActive = false;
+  let detailHistoryActive = false;
   let currentPage = 1;
   let searchText = '';
   let categoryFilter = '';
@@ -284,13 +288,21 @@
     if (!panel) createPanel();
     panel.hidden = false;
     if (floatingBall) floatingBall.hidden = true;
+    if (!panelHistoryActive) {
+      history.pushState({ xjc: true }, '', window.location.href);
+      panelHistoryActive = true;
+    }
     render();
     if (token()) loadPlays();
   }
 
-  function closePanel() {
+  function closePanel(fromPopState = false) {
     if (panel) panel.hidden = true;
     if (floatingBall && settings.floatingBallEnabled) floatingBall.hidden = false;
+    if (!fromPopState && panelHistoryActive) {
+      panelHistoryActive = false;
+      history.back();
+    }
   }
 
   function createPanel() {
@@ -299,14 +311,30 @@
     root.append(panel);
     document.body.append(root);
     panel.addEventListener('click', handlePanelClick);
+    panel.addEventListener('change', handlePanelChange);
     const onOutsideClick = (event) => {
       if (panel.hidden) return;
       const path = event.composedPath?.() || [];
       if (path.includes(panel) || path.includes(floatingBall) || path.includes(wandEntry)) return;
       closePanel();
     };
+    const onPopState = () => {
+      if (!panelHistoryActive) return;
+      if (detailHistoryActive) {
+        detailHistoryActive = false;
+        currentPlay = null;
+        detailLoading = false;
+        detailError = '';
+        render();
+      } else {
+        panelHistoryActive = false;
+        closePanel(true);
+      }
+    };
     document.addEventListener('click', onOutsideClick);
+    window.addEventListener('popstate', onPopState);
     listeners.push(() => document.removeEventListener('click', onOutsideClick));
+    listeners.push(() => window.removeEventListener('popstate', onPopState));
   }
 
   function render() {
@@ -360,7 +388,7 @@
   }
 
   function renderBrowser() {
-    if (currentPlay) renderDetail();
+    if (currentPlay || detailLoading || detailError) renderDetail();
     else {
       const categoryOptions = [html('option', { value: '', text: '全部分类' }), ...categories().map((category) => html('option', { value: category, text: category }))];
       const toolbar = html('form', { class: 'xjc-toolbar', 'data-form': 'search' }, [
@@ -369,22 +397,27 @@
         html('button', { class: 'xjc-icon-button xjc-search-button', type: 'submit', 'aria-label': '搜索', title: '搜索' }, [html('span', { class: 'fa-solid fa-magnifying-glass', 'aria-hidden': 'true' })]),
       ]);
       toolbar.querySelector('select').value = categoryFilter;
-      panel.append(toolbar, html('div', { class: 'xjc-message', role: 'status' }), html('div', { class: 'xjc-list', 'data-list': '' }));
-      if (loading) panel.querySelector('[data-list]').append(html('p', { class: 'xjc-muted', text: '加载中…' }));
-      else if (!panel.dataset.loaded) panel.querySelector('[data-list]').append(html('p', { class: 'xjc-muted', text: `正在读取${DISPLAY_NAME}…` }));
+      panel.append(toolbar);
+      if (categoryFilter) panel.append(html('div', { class: 'xjc-active-category', text: `当前分类：${categoryFilter}` }));
+      panel.append(html('div', { class: 'xjc-message', role: 'status' }), html('div', { class: 'xjc-list', 'data-list': '' }));
+      if (loading) panel.querySelector('[data-list]').append(html('div', { class: 'xjc-loading', role: 'status', text: `正在加载${DISPLAY_NAME}…` }));
+      else if (!panel.dataset.loaded) panel.querySelector('[data-list]').append(html('div', { class: 'xjc-loading', role: 'status', text: `正在读取${DISPLAY_NAME}…` }));
       else renderList();
     }
   }
 
   function renderDetail() {
     const play = currentPlay;
+    if (!play) {
+      panel.append(html('div', { class: 'xjc-detail-loading', role: 'status' }, [
+        html('span', { class: 'xjc-spinner', 'aria-hidden': 'true' }),
+        html('span', { text: detailError || `正在加载${DISPLAY_NAME}详情…` }),
+      ]));
+      return;
+    }
     panel.append(html('div', { class: 'xjc-detail-header xjc-detail-title-row' }, [
       html('button', {
-        class: 'xjc-detail-back-button',
-        type: 'button',
-        'data-action': 'back',
-        'aria-label': '返回列表',
-        title: '返回列表',
+        class: 'xjc-detail-back-button', type: 'button', 'data-action': 'back', 'aria-label': '返回列表', title: '返回列表',
       }, [html('span', { class: 'fa-solid fa-chevron-left', 'aria-hidden': 'true' })]),
       html('h2', { text: play.title || `未命名${DISPLAY_NAME}` }),
     ]));
@@ -394,7 +427,7 @@
     panel.append(html('div', { class: 'xjc-actions' }, [
       html('button', { type: 'button', 'data-action': 'copy', text: '复制' }),
       html('button', { class: 'xjc-primary', type: 'button', 'data-action': 'fill', text: '填入' }),
-      html('button', { class: 'xjc-primary', type: 'button', 'data-action': 'send', text: '发送' }),
+      html('button', { class: 'xjc-primary xjc-send-button', type: 'button', 'data-action': 'send', text: '发送' }),
     ]), html('div', { class: 'xjc-message', role: 'status' }));
   }
 
@@ -459,15 +492,26 @@
 
   async function openPlay(id) {
     const cached = allPlays.find((item) => String(item.id) === String(id));
-    message('加载中…');
+    if (!detailHistoryActive) {
+      history.pushState({ xjc: true, detail: true }, '', window.location.href);
+      detailHistoryActive = true;
+    }
+    currentPlay = cached?.content ? cached : null;
+    detailLoading = !currentPlay;
+    detailError = '';
+    render();
     try {
-      currentPlay = cached?.content ? cached : await api.play(id);
+      if (!currentPlay) currentPlay = await api.play(id);
       if (currentPlay?.content) {
         allPlays = allPlays.map((item) => String(item.id) === String(id) ? { ...item, ...currentPlay } : item);
         writeCache(allPlays, cacheVersion);
       }
+    } catch (error) {
+      detailError = error.message || '详情加载失败';
+    } finally {
+      detailLoading = false;
       render();
-    } catch (error) { message(error.message, 'error'); }
+    }
   }
 
   function isUsableChatElement(input) {
@@ -525,8 +569,11 @@
     const action = button.dataset.action;
     try {
       if (action === 'close') closePanel();
-      else if (action === 'back') { currentPlay = null; render(); }
-      else if (action === 'logout') { await api.logout(); clearSession(); currentPlay = null; panel.dataset.loaded = ''; render(); }
+      else if (action === 'back') {
+        if (detailHistoryActive) history.back();
+        else { currentPlay = null; detailLoading = false; detailError = ''; render(); }
+      }
+      else if (action === 'logout') { await api.logout(); clearSession(); currentPlay = null; detailLoading = false; detailError = ''; panel.dataset.loaded = ''; render(); }
       else if (action === 'previous-page' || action === 'next-page') {
         currentPage += action === 'next-page' ? 1 : -1;
         render();
@@ -555,6 +602,14 @@
     } else if (form.dataset.form === 'search') {
       searchText = String(new FormData(form).get('search') || '').trim();
       categoryFilter = String(new FormData(form).get('category') || '').trim();
+      currentPage = 1;
+      render();
+    }
+  }
+
+  function handlePanelChange(event) {
+    if (event.target.matches?.('[data-form="search"] select')) {
+      categoryFilter = event.target.value.trim();
       currentPage = 1;
       render();
     }

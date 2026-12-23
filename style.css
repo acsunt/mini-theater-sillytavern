@@ -23,7 +23,7 @@
   padding: 16px;
   border: 1px solid var(--xjc-border);
   border-radius: 12px;
-  background: var(--xjc-panel, #2d2d2d);
+  background-color: var(--xjc-panel, #2d2d2d);
   color: var(--xjc-text);
   opacity: 1;
   box-shadow: 0 12px 40px rgba(0,0,0,.35);
@@ -120,8 +120,34 @@
 .xjc-pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 12px 0 4px; }
 .xjc-pager button { min-width: 34px; min-height: 32px; border: 1px solid var(--xjc-border); border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
 .xjc-pager button:disabled { cursor: default; opacity: .45; }
-.xjc-content { max-height: 360px; overflow: auto; white-space: pre-wrap; word-break: break-word; padding: 10px; border: 1px solid var(--xjc-border); border-radius: 8px; background: var(--xjc-bg); font: inherit; }
-.xjc-actions { flex-wrap: wrap; margin-top: 10px; }
+.xjc-toolbar input, .xjc-toolbar select, .xjc-toolbar .xjc-search-button {
+  height: 34px;
+  min-height: 34px;
+}
+.xjc-toolbar input { padding: 5px 10px; }
+.xjc-toolbar select { padding: 5px 8px; }
+.xjc-toolbar .xjc-search-button { padding: 0; }
+.xjc-active-category { margin: 2px 0 4px; color: var(--xjc-muted); font-size: .88em; }
+.xjc-list { margin-top: 0; }
+.xjc-card:first-child { margin-top: 0; }
+.xjc-loading, .xjc-detail-loading { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 56px; color: var(--xjc-muted); }
+.xjc-spinner { width: 16px; height: 16px; border: 2px solid var(--xjc-border); border-top-color: var(--xjc-accent); border-radius: 50%; animation: xjc-spin .8s linear infinite; }
+@keyframes xjc-spin { to { transform: rotate(360deg); } }
+.xjc-content {
+  max-height: 360px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  padding: 10px;
+  border: 1px solid var(--xjc-border);
+  border-radius: 8px;
+  background-color: var(--xjc-bg);
+  color: var(--xjc-text);
+  font-size: 15px;
+  line-height: 1.65;
+}
+.xjc-actions { flex-wrap: nowrap; margin-top: 10px; }
+.xjc-send-button { margin-left: auto; }
 .xjc-message { min-height: 1.3em; margin: 8px 0; color: var(--xjc-muted); }
 .xjc-message[data-kind="error"] { color: #ff8e8e; }
 .xjc-settings-toggle { display: flex; align-items: center; justify-content: space-between; cursor: pointer; }
