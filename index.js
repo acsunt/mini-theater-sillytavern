@@ -37,6 +37,7 @@
   let cacheVersion = '';
   let cacheScope = '';
   let loading = false;
+  let syncing = false;
   let sendBusy = false;
   let disposed = false;
   let transportMode = 'unknown';
@@ -211,7 +212,7 @@
     list.replaceChildren(...pageItems.map((play) => html('button', { class: 'xjc-card', type: 'button', 'data-play-id': play.id }, [
       html('strong', { text: play.title || `未命名${DISPLAY_NAME}` }),
       html('span', { text: [play.authorName, play.category].filter(Boolean).join(' · ') }),
-      html('small', { text: play.summary || play.contentPreview || '' }),
+      html('small', { text: play.summary || '暂无简介' }),
     ])));
     if (!pageItems.length) list.append(html('p', { class: 'xjc-muted', text: '暂无内容' }));
     if (totalPages > 1) list.append(html('div', { class: 'xjc-pager' }, [
@@ -432,11 +433,8 @@
   }
 
   async function loadPlays(force = false) {
-    if (loading) return;
-    if (token() && !username()) {
-      try { setSession(await api.me()); } catch { /* older sessions may not expose username */ }
-    }
-    const cached = readCache();
+    if (loading || syncing) return;
+    let cached = readCache();
     if (!force && cached) {
       allPlays = cached.items;
       cacheVersion = cached.version || '';
@@ -444,18 +442,35 @@
       panel.dataset.loaded = '1';
       panel.dataset.items = '1';
       render();
-      void syncPlays(false);
+      void syncPlays(false, true);
       return;
     }
-    await syncPlays(force);
+    if (token() && !username()) {
+      try { setSession(await api.me()); } catch { /* older sessions may not expose username */ }
+      cached = readCache();
+    }
+    if (!force && cached) {
+      allPlays = cached.items;
+      cacheVersion = cached.version || '';
+      cacheScope = cacheKey();
+      panel.dataset.loaded = '1';
+      panel.dataset.items = '1';
+      render();
+      void syncPlays(false, true);
+      return;
+    }
+    await syncPlays(force, false);
   }
 
-  async function syncPlays(force = false) {
-    if (loading) return;
-    loading = true;
+  async function syncPlays(force = false, background = false) {
+    if (syncing) return;
+    syncing = true;
+    loading = !background;
     let fallbackMessage = '';
-    panel.dataset.loaded = '';
-    render();
+    if (!background) {
+      panel.dataset.loaded = '';
+      render();
+    }
     try {
       let check = null;
       try { check = await api.check(cacheVersion); } catch { /* fallback to cached content when available */ }
@@ -485,6 +500,7 @@
       } else message(error.message, 'error');
     } finally {
       loading = false;
+      syncing = false;
       render();
       if (fallbackMessage) message(fallbackMessage, 'info');
     }
