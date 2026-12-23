@@ -20,7 +20,8 @@
   let root;
   let panel;
   let floatingBall;
-  let wandAction;
+  let wandEntry;
+  let wandObserver;
   let currentPlay = null;
   let currentPage = 1;
   let searchText = '';
@@ -51,7 +52,6 @@
     if (ctx.extensionSettings) ctx.extensionSettings[MODULE] = settings;
     ctx.saveSettingsDebounced?.();
     refreshEntryPoints();
-    renderSettings();
   }
 
   function apiUrl(path) {
@@ -164,7 +164,28 @@
     const hint = html('p', { class: 'xjc-muted', text: '使用小剧场游客账号登录，登录后将显示该账号所属世界的内容。' });
     const user = html('input', { name: 'username', placeholder: '游客账号', autocomplete: 'username', required: '' });
     const pass = html('input', { name: 'password', type: 'password', placeholder: '游客密码', autocomplete: 'current-password', required: '' });
-    form.append(hint, user, pass, html('button', { class: 'xjc-primary', type: 'submit', text: '进入世界' }));
+    const passwordField = html('div', { class: 'xjc-password-field' }, [
+      pass,
+      html('button', {
+        class: 'xjc-password-toggle',
+        type: 'button',
+        'aria-label': '显示密码',
+        title: '显示密码',
+        onclick: () => {
+          const visible = pass.type === 'text';
+          pass.type = visible ? 'password' : 'text';
+          const label = visible ? '显示密码' : '隐藏密码';
+          const toggle = passwordField.querySelector('button');
+          toggle.setAttribute('aria-label', label);
+          toggle.setAttribute('title', label);
+          toggle.innerHTML = visible
+            ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>'
+            : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 18 18M10.6 6.2A10.8 10.8 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-3.1 3.8M6.2 6.2C3.8 7.7 2.5 12 2.5 12s3.5 6 9.5 6c1.1 0 2.1-.2 3-.5"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
+        },
+      }),
+    ]);
+    passwordField.querySelector('button').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>';
+    form.append(hint, user, passwordField, html('button', { class: 'xjc-primary', type: 'submit', text: '进入世界' }));
     const w = world();
     if (w?.name) form.append(html('p', { class: 'xjc-muted', text: `上次登录世界：${w.name}` }));
     panel.append(form, html('div', { class: 'xjc-message', role: 'status' }));
@@ -297,11 +318,17 @@
     const collapsed = settings.settingsCollapsed;
     box.classList.add('inline-drawer');
     box.replaceChildren(
-      html('div', { class: 'inline-drawer-toggle inline-drawer-header xjc-settings-toggle', role: 'button', tabindex: '0' }, [
+      html('div', {
+        class: 'inline-drawer-toggle inline-drawer-header xjc-settings-toggle',
+        role: 'button',
+        tabindex: '0',
+        'aria-expanded': String(!collapsed),
+        'aria-controls': 'xjc-chajian-settings-content',
+      }, [
         html('b', { text: '小剧场' }),
         html('div', { class: `inline-drawer-icon fa-solid fa-circle-chevron-${collapsed ? 'right' : 'down'} xjc-settings-chevron` }),
       ]),
-      html('div', { class: 'inline-drawer-content', hidden: collapsed }, [
+      html('div', { id: 'xjc-chajian-settings-content', class: 'inline-drawer-content', hidden: collapsed }, [
         settingToggle('magicWandEnabled', '显示魔法棒入口'),
         settingToggle('floatingBallEnabled', '显示悬浮球入口'),
         settingToggle('followTheme', '跟随 SillyTavern 主题'),
@@ -312,17 +339,24 @@
     const toggle = box.querySelector('.xjc-settings-toggle');
     const content = box.querySelector('.inline-drawer-content');
     const icon = box.querySelector('.inline-drawer-icon');
-    content.style.display = collapsed ? 'none' : 'block';
-    const toggleCollapse = () => {
-      settings.settingsCollapsed = !settings.settingsCollapsed;
-      content.style.display = settings.settingsCollapsed ? 'none' : 'block';
-      icon.classList.toggle('fa-circle-chevron-down', settings.settingsCollapsed);
-      icon.classList.toggle('fa-circle-chevron-up', !settings.settingsCollapsed);
-      icon.classList.toggle('down', settings.settingsCollapsed);
-      icon.classList.toggle('up', !settings.settingsCollapsed);
-      saveSettings();
+    const setCollapsed = (nextCollapsed, persist = false) => {
+      settings.settingsCollapsed = nextCollapsed;
+      content.hidden = nextCollapsed;
+      content.style.display = nextCollapsed ? 'none' : 'block';
+      icon.classList.toggle('fa-circle-chevron-right', nextCollapsed);
+      icon.classList.toggle('fa-circle-chevron-down', !nextCollapsed);
+      icon.classList.toggle('down', !nextCollapsed);
+      icon.classList.toggle('up', false);
+      toggle.setAttribute('aria-expanded', String(!nextCollapsed));
+      if (persist) saveSettings();
     };
-    toggle.addEventListener('click', toggleCollapse);
+    setCollapsed(collapsed);
+    const toggleCollapse = () => setCollapsed(!settings.settingsCollapsed, true);
+    toggle.addEventListener('click', (event) => {
+      // SillyTavern also delegates drawer clicks to the document.
+      event.stopPropagation();
+      toggleCollapse();
+    });
     toggle.addEventListener('keydown', (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleCollapse(); } });
     box.querySelector('.inline-drawer-content').addEventListener('change', (event) => {
       const el = event.target;
@@ -344,13 +378,30 @@
   }
 
   function registerWand() {
-    if (wandAction || !context().actions?.register) return;
-    try { wandAction = context().actions.register('xjc-chajian:open', { place: 'wand', label: '小剧场', icon: 'fa-list', run: openPanel }); } catch { wandAction = null; }
+    if (wandEntry?.isConnected || disposed || !settings.magicWandEnabled) return;
+    const menu = document.querySelector('#extensionsMenu');
+    if (!menu) {
+      wandObserver ??= new MutationObserver(registerWand);
+      wandObserver.observe(document.body, { childList: true });
+      return;
+    }
+    wandObserver?.disconnect();
+    wandObserver = null;
+    menu.querySelector('[data-xjc-wand-entry]')?.remove();
+    wandEntry = html('div', { class: 'extension_container', 'data-xjc-wand-entry': 'true' }, [
+      html('button', { class: 'menu_button menu_button_icon', type: 'button', title: '打开小剧场', 'aria-label': '打开小剧场', onclick: openPanel }, [
+        html('i', { class: 'fa-solid fa-list fa-fw', 'aria-hidden': 'true' }),
+        html('span', { text: '小剧场' }),
+      ]),
+    ]);
+    menu.append(wandEntry);
   }
 
   function unregisterWand() {
-    try { wandAction?.unregister?.(); } catch { /* keep cleanup best-effort */ }
-    wandAction = null;
+    wandEntry?.remove();
+    wandEntry = null;
+    wandObserver?.disconnect();
+    wandObserver = null;
   }
 
   function createBall() {
@@ -427,6 +478,7 @@
     listeners.push(() => document.removeEventListener('submit', submit));
     const onTheme = () => { if (settings.followTheme) root?.classList.toggle('xjc-follow-theme', true); };
     window.addEventListener('theme-updated', onTheme);
+    onTheme();
     listeners.push(() => window.removeEventListener('theme-updated', onTheme));
   }
 

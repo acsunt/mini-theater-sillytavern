@@ -42,7 +42,12 @@
 .xjc-toolbar { align-items: stretch; margin-bottom: 10px; }
 .xjc-toolbar input { min-width: 0; flex: 1; }
 .xjc-login { display: grid; gap: 10px; width: min(260px, 100%); margin: 0 auto; text-align: center; }
-.xjc-login input { width: 100%; box-sizing: border-box; text-align: center; }
+.xjc-login > input, .xjc-password-field { width: min(184px, 100%); justify-self: center; }
+.xjc-login input { min-width: 0; min-height: 36px; margin: 0; box-sizing: border-box; text-align: center; }
+.xjc-password-field { position: relative; }
+.xjc-password-field input { width: 100%; padding-inline: 34px; }
+.xjc-login .xjc-password-toggle { position: absolute; right: 0; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; }
+.xjc-password-toggle svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .xjc-login .xjc-primary { width: 150px; justify-self: center; }
 .xjc-settings { display: grid; gap: 10px; }
 .xjc-login button, .xjc-toolbar button, .xjc-actions button, .xjc-detail-header button, .xjc-settings button, .xjc-icon-button {
