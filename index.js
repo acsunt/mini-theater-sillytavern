@@ -7,6 +7,7 @@
   const TOKEN_KEY = 'xjc-chajian.guest-token';
   const WORLD_KEY = 'xjc-chajian.guest-world';
   const DEFAULT_API = 'https://mini-theater-review-loop.pages.dev';
+  const DISPLAY_NAME = '不知名小剧场';
   const DEFAULT_SETTINGS = {
     apiBaseUrl: DEFAULT_API,
     magicWandEnabled: true,
@@ -31,6 +32,7 @@
   let transportMode = 'unknown';
   let transportBaseUrl = '';
   let transportPromise;
+  let transportProbeAttempts = 0;
   const listeners = [];
 
   const context = () => window.SillyTavern?.getContext?.() ?? {};
@@ -70,6 +72,14 @@
     transportMode = 'unknown';
     transportBaseUrl = '';
     transportPromise = undefined;
+    transportProbeAttempts = 0;
+  }
+
+  const connectionError = () => new Error('无法连接小剧场，请检查网络、网站地址或酒馆的跨域/代理配置。');
+
+  function isValidWorldResponse(data) {
+    const worldData = data?.world || data;
+    return Boolean(worldData && typeof worldData === 'object' && (worldData.id != null || worldData.name));
   }
 
   async function fetchWithTimeout(url, options = {}, timeout = 6000) {
@@ -82,9 +92,12 @@
     }
   }
 
-  async function chooseTransport() {
+  async function chooseTransport(forceProbe = false) {
     const base = String(settings.apiBaseUrl || DEFAULT_API).replace(/\/$/, '');
-    if (transportBaseUrl === base && transportMode !== 'unknown') return transportMode;
+    if (!forceProbe && transportBaseUrl === base && transportMode !== 'unknown') {
+      if (!(isTauriTavern() && transportMode === 'direct' && transportProbeAttempts === 1)) return transportMode;
+      forceProbe = true;
+    }
     if (!isTauriTavern()) {
       transportMode = 'direct';
       transportBaseUrl = base;
@@ -93,15 +106,17 @@
     if (transportPromise && transportBaseUrl === base) return transportPromise;
     transportBaseUrl = base;
     transportPromise = (async () => {
+      transportProbeAttempts += 1;
       try {
         const response = await fetchWithTimeout(proxyUrl(`${base}/api/guest/default-world`), { headers: { Accept: 'application/json' } });
         const contentType = response.headers.get('content-type') || '';
         const data = contentType.includes('json') ? await response.json() : null;
-        if (response.ok && (data === null || typeof data === 'object')) {
+        if (response.ok && contentType.includes('json') && isValidWorldResponse(data)) {
           transportMode = 'proxy';
+          transportProbeAttempts = 0;
           return transportMode;
         }
-      } catch { /* fall back to direct fetch */ }
+      } catch { /* fall through to one retry on the next request */ }
       transportMode = 'direct';
       return transportMode;
     })();
@@ -136,8 +151,7 @@
     try {
       response = await fetchWithTimeout(url, { ...options, headers });
     } catch (error) {
-      const detail = error?.name === 'AbortError' ? '请求超时' : '无法连接';
-      throw new Error(`${detail}小剧场，请检查网络、网站地址或酒馆的跨域/代理配置。`);
+      throw connectionError();
     }
     const text = await response.text();
     let data = null;
@@ -198,17 +212,25 @@
 
   function createPanel() {
     root = html('div', { id: ROOT_ID, class: 'xjc-root' });
-    panel = html('section', { class: 'xjc-panel', role: 'dialog', 'aria-label': '小剧场', hidden: '' });
+    panel = html('section', { class: 'xjc-panel', role: 'dialog', 'aria-label': DISPLAY_NAME, hidden: '' });
     root.append(panel);
     document.body.append(root);
     panel.addEventListener('click', handlePanelClick);
+    const onOutsideClick = (event) => {
+      if (panel.hidden) return;
+      const path = event.composedPath?.() || [];
+      if (path.includes(panel) || path.includes(floatingBall) || path.includes(wandEntry)) return;
+      closePanel();
+    };
+    document.addEventListener('click', onOutsideClick);
+    listeners.push(() => document.removeEventListener('click', onOutsideClick));
   }
 
   function render() {
     if (!panel) return;
     panel.replaceChildren();
     const title = html('div', { class: 'xjc-header' }, [
-      html('strong', { text: '小剧场' }),
+      html('strong', { text: DISPLAY_NAME }),
       html('span', { class: 'xjc-world', text: world()?.name || '' }),
       html('button', { class: 'xjc-icon-button', type: 'button', 'data-action': 'close', 'aria-label': '关闭', text: '×' }),
     ]);
@@ -218,7 +240,7 @@
 
   function renderLogin() {
     const form = html('form', { class: 'xjc-login', 'data-form': 'login' });
-    const hint = html('p', { class: 'xjc-muted', text: '使用小剧场游客账号登录，登录后将显示该账号所属世界的内容。' });
+    const hint = html('p', { class: 'xjc-muted', text: `使用${DISPLAY_NAME}游客账号登录，登录后将显示该账号所属世界的内容。` });
     const user = html('input', { name: 'username', placeholder: '游客账号', autocomplete: 'username', required: '' });
     const pass = html('input', { name: 'password', type: 'password', placeholder: '游客密码', autocomplete: 'current-password', required: '' });
     const passwordField = html('div', { class: 'xjc-password-field' }, [
@@ -262,7 +284,7 @@
       ]);
       panel.append(toolbar, html('div', { class: 'xjc-message', role: 'status' }), html('div', { class: 'xjc-list', 'data-list': '' }));
       if (loading) panel.querySelector('[data-list]').append(html('p', { class: 'xjc-muted', text: '加载中…' }));
-      else if (!panel.dataset.loaded) panel.querySelector('[data-list]').append(html('p', { class: 'xjc-muted', text: '正在读取小剧场…' }));
+      else if (!panel.dataset.loaded) panel.querySelector('[data-list]').append(html('p', { class: 'xjc-muted', text: `正在读取${DISPLAY_NAME}…` }));
       else if (!panel.dataset.items) panel.querySelector('[data-list]').append(html('p', { class: 'xjc-muted', text: '暂无内容' }));
     }
   }
@@ -273,7 +295,7 @@
       html('button', { type: 'button', 'data-action': 'back', text: '‹ 返回列表' }),
       html('button', { type: 'button', 'data-action': 'logout', text: '切换账号' }),
     ]));
-    panel.append(html('h2', { text: play.title || '未命名小剧场' }));
+    panel.append(html('h2', { text: play.title || `未命名${DISPLAY_NAME}` }));
     panel.append(html('p', { class: 'xjc-meta', text: [play.authorName, play.category].filter(Boolean).join(' · ') }));
     if (play.summary) panel.append(html('p', { class: 'xjc-summary', text: play.summary }));
     panel.append(html('pre', { class: 'xjc-content', text: play.content || play.contentPreview || '暂无正文' }));
@@ -294,7 +316,7 @@
       const list = panel.querySelector('[data-list]');
       if (list) {
         list.replaceChildren(...items.map((play) => html('button', { class: 'xjc-card', type: 'button', 'data-play-id': play.id }, [
-          html('strong', { text: play.title || '未命名小剧场' }),
+          html('strong', { text: play.title || `未命名${DISPLAY_NAME}` }),
           html('span', { text: [play.authorName, play.category].filter(Boolean).join(' · ') }),
           html('small', { text: play.summary || play.contentPreview || '' }),
         ])));
@@ -382,7 +404,7 @@
         'aria-expanded': String(!collapsed),
         'aria-controls': 'xjc-chajian-settings-content',
       }, [
-        html('b', { text: '小剧场' }),
+        html('b', { text: DISPLAY_NAME }),
         html('div', { class: `inline-drawer-icon fa-solid fa-circle-chevron-${collapsed ? 'right' : 'down'} xjc-settings-chevron` }),
       ]),
       html('div', { id: 'xjc-chajian-settings-content', class: 'inline-drawer-content', hidden: collapsed }, [
@@ -467,8 +489,8 @@
       'data-xjc-wand-entry': 'true',
       role: 'button',
       tabindex: '0',
-      title: '打开小剧场',
-      'aria-label': '打开小剧场',
+      title: `打开${DISPLAY_NAME}`,
+      'aria-label': `打开${DISPLAY_NAME}`,
       onclick: openPanel,
       onkeydown: (event) => {
         if (event.key === 'Enter' || event.key === ' ') {
@@ -478,7 +500,7 @@
       },
     }, [
       html('div', { class: 'fa-solid fa-masks-theater extensionsMenuExtensionButton', 'aria-hidden': 'true' }),
-      html('span', { text: '小剧场' }),
+      html('span', { text: DISPLAY_NAME }),
     ]);
     menu.append(wandEntry);
   }
@@ -492,7 +514,7 @@
 
   function createBall() {
     if (floatingBall) return;
-    floatingBall = html('button', { id: BALL_ID, class: 'xjc-floating-ball', type: 'button', 'aria-label': '打开小剧场', title: '小剧场' });
+    floatingBall = html('button', { id: BALL_ID, class: 'xjc-floating-ball', type: 'button', 'aria-label': `打开${DISPLAY_NAME}`, title: DISPLAY_NAME });
     floatingBall.innerHTML = '<svg viewBox="0 0 48 48" aria-hidden="true"><g transform="translate(0 3)"><path d="M24 5 28.8 16.2 41 17.3 31.8 25.3 34.6 37.2 24 31 13.4 37.2 16.2 25.3 7 17.3 19.2 16.2Z"/><path d="M18 21h12M18 26h8"/></g></svg>';
     floatingBall.style.right = `${Math.max(8, Number(settings.floatingBallPosition.right) || 20)}px`;
     floatingBall.style.bottom = `${Math.max(8, Number(settings.floatingBallPosition.bottom) || 24)}px`;
