@@ -464,20 +464,42 @@
     } catch (error) { message(error.message, 'error'); }
   }
 
+  function isUsableChatElement(input) {
+    return input instanceof HTMLElement && input.isConnected && !input.disabled && !input.hidden && !input.closest(`#${ROOT_ID}, #xjc-chajian-settings`) && input.getAttribute('aria-hidden') !== 'true' && input.style.display !== 'none' && input.style.visibility !== 'hidden';
+  }
+
   function getChatInput() {
     const ctx = context();
-    return ctx.chatInput || document.querySelector('#send_textarea, textarea[name="send_textarea"], textarea');
+    const candidate = ctx.chatInput?.jquery ? ctx.chatInput[0] : ctx.chatInput;
+    if (isUsableChatElement(candidate)) return candidate;
+    const selectors = [
+      '#send_textarea',
+      'textarea[name="send_textarea"]',
+      '[contenteditable="true"]',
+    ];
+    return selectors.map((selector) => [...document.querySelectorAll(selector)].find(isUsableChatElement)).find(Boolean) || null;
+  }
+
+  function dispatchInput(input) {
+    try { input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: null })); }
+    catch { input.dispatchEvent(new Event('input', { bubbles: true })); }
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: ' ' }));
   }
 
   function fill(text) {
     const input = getChatInput();
-    if (!input || input === panel.querySelector('input')) throw new Error('找不到 SillyTavern 聊天输入框。');
+    if (!input) throw new Error('找不到 SillyTavern 消息输入框。');
     if (input instanceof HTMLTextAreaElement || input instanceof HTMLInputElement) {
-      const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')?.set;
-      setter?.call(input, text);
-    } else input.textContent = text;
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    input.dispatchEvent(new Event('change', { bubbles: true }));
+      const setter = Object.getOwnPropertyDescriptor(input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value')?.set;
+      if (!setter) throw new Error('无法写入 SillyTavern 消息输入框。');
+      setter.call(input, text);
+    } else if (input.isContentEditable || input.getAttribute('contenteditable') === 'true') {
+      input.textContent = text;
+    } else {
+      throw new Error('找不到可编辑的 SillyTavern 消息输入框。');
+    }
+    dispatchInput(input);
     input.focus();
   }
 
