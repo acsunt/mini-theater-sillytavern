@@ -192,6 +192,16 @@
   color: var(--xjc-text) !important;
 }
 .xjc-card strong { color: var(--xjc-text) !important; }
+.xjc-card small {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  line-height: 1.45;
+  max-height: calc(1.45em * 2);
+  text-overflow: ellipsis;
+}
 .xjc-card span, .xjc-card small, .xjc-meta, .xjc-muted { color: var(--xjc-muted); }
 .xjc-message[data-kind="error"] { color: #ff8e8e; }
 .xjc-settings-toggle { display: flex; align-items: center; justify-content: space-between; cursor: pointer; }
