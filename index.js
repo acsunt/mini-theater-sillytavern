@@ -129,11 +129,15 @@
   function openPanel() {
     if (!panel) createPanel();
     panel.hidden = false;
+    if (floatingBall) floatingBall.hidden = true;
     render();
     if (token() && !panel.dataset.loaded) loadPlays();
   }
 
-  function closePanel() { if (panel) panel.hidden = true; }
+  function closePanel() {
+    if (panel) panel.hidden = true;
+    if (floatingBall && settings.floatingBallEnabled) floatingBall.hidden = false;
+  }
 
   function createPanel() {
     root = html('div', { id: ROOT_ID, class: 'xjc-root' });
@@ -291,10 +295,11 @@
     let box = document.querySelector('#xjc-chajian-settings');
     if (!box) { box = html('div', { id: 'xjc-chajian-settings', class: 'xjc-settings inline-drawer' }); host.append(box); }
     const collapsed = settings.settingsCollapsed;
+    box.classList.add('inline-drawer');
     box.replaceChildren(
-      html('div', { class: 'inline-drawer-toggle xjc-settings-toggle', role: 'button', tabindex: '0' }, [
+      html('div', { class: 'inline-drawer-toggle inline-drawer-header xjc-settings-toggle', role: 'button', tabindex: '0' }, [
         html('b', { text: '小剧场' }),
-        html('span', { class: 'xjc-settings-chevron', text: collapsed ? '▸' : '▾' }),
+        html('div', { class: `inline-drawer-icon fa-solid fa-circle-chevron-${collapsed ? 'right' : 'down'} xjc-settings-chevron` }),
       ]),
       html('div', { class: 'inline-drawer-content', hidden: collapsed }, [
         settingToggle('magicWandEnabled', '显示魔法棒入口'),
@@ -305,7 +310,18 @@
       ]),
     );
     const toggle = box.querySelector('.xjc-settings-toggle');
-    const toggleCollapse = () => { settings.settingsCollapsed = !settings.settingsCollapsed; saveSettings(); };
+    const content = box.querySelector('.inline-drawer-content');
+    const icon = box.querySelector('.inline-drawer-icon');
+    content.style.display = collapsed ? 'none' : 'block';
+    const toggleCollapse = () => {
+      settings.settingsCollapsed = !settings.settingsCollapsed;
+      content.style.display = settings.settingsCollapsed ? 'none' : 'block';
+      icon.classList.toggle('fa-circle-chevron-down', settings.settingsCollapsed);
+      icon.classList.toggle('fa-circle-chevron-up', !settings.settingsCollapsed);
+      icon.classList.toggle('down', settings.settingsCollapsed);
+      icon.classList.toggle('up', !settings.settingsCollapsed);
+      saveSettings();
+    };
     toggle.addEventListener('click', toggleCollapse);
     toggle.addEventListener('keydown', (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleCollapse(); } });
     box.querySelector('.inline-drawer-content').addEventListener('change', (event) => {
