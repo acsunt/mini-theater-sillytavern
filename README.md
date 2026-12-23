@@ -25,17 +25,19 @@ data/<你的用户>/extensions/third-party/mini-theater/
 
 然后在 SillyTavern 中重新加载扩展。
 
-## 重要：API 跨域配置
+## 网站地址与跨域
 
-插件默认请求：
+默认网站地址：
 
 ```text
 https://mini-theater-review-loop.pages.dev
 ```
 
-现有网站 API 主要按网站同源方式部署。若 SillyTavern 与网站不是同一 Origin，浏览器可能因 CORS 阻止登录和内容请求。此时需要在网站部署端为可信的 SillyTavern 来源增加受控 CORS 响应，不能使用 `no-cors` 作为解决方案。
+标准 SillyTavern 默认直连该网站。若它与网站不是同一 Origin，仍需在网站部署端为可信来源配置 CORS。
 
-扩展设置中可以修改 API 地址，但只应填写可信的小剧场 API 地址。
+在 TauriTavern 中，插件会先用公开接口探测宿主同源 `/proxy/` 路由；可用时通过该路由访问小剧场，不需要把网站地址手工改成代理地址。若代理不可用，插件会尝试直连，并提示检查网络、网站地址或跨域/代理配置。
+
+扩展设置中的“网站地址”只填写可信的小剧场网站基础地址。修改地址会清除当前游客会话，避免把旧站 token 发往新站。
 
 ## 使用
 

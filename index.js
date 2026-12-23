@@ -28,9 +28,13 @@
   let loading = false;
   let sendBusy = false;
   let disposed = false;
+  let transportMode = 'unknown';
+  let transportBaseUrl = '';
+  let transportPromise;
   const listeners = [];
 
   const context = () => window.SillyTavern?.getContext?.() ?? {};
+  const isTauriTavern = () => Boolean(window.__TAURITAVERN__ || window.__TAURI__ || window.__TAURI_INTERNALS__);
   const storage = window.localStorage;
 
   function getSettings() {
@@ -58,6 +62,52 @@
     return `${String(settings.apiBaseUrl || DEFAULT_API).replace(/\/$/, '')}${path}`;
   }
 
+  function proxyUrl(target) {
+    return `/proxy/${encodeURIComponent(target)}`;
+  }
+
+  function resetTransport() {
+    transportMode = 'unknown';
+    transportBaseUrl = '';
+    transportPromise = undefined;
+  }
+
+  async function fetchWithTimeout(url, options = {}, timeout = 6000) {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), timeout);
+    try {
+      return await fetch(url, { ...options, signal: controller.signal });
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
+  async function chooseTransport() {
+    const base = String(settings.apiBaseUrl || DEFAULT_API).replace(/\/$/, '');
+    if (transportBaseUrl === base && transportMode !== 'unknown') return transportMode;
+    if (!isTauriTavern()) {
+      transportMode = 'direct';
+      transportBaseUrl = base;
+      return transportMode;
+    }
+    if (transportPromise && transportBaseUrl === base) return transportPromise;
+    transportBaseUrl = base;
+    transportPromise = (async () => {
+      try {
+        const response = await fetchWithTimeout(proxyUrl(`${base}/api/guest/default-world`), { headers: { Accept: 'application/json' } });
+        const contentType = response.headers.get('content-type') || '';
+        const data = contentType.includes('json') ? await response.json() : null;
+        if (response.ok && (data === null || typeof data === 'object')) {
+          transportMode = 'proxy';
+          return transportMode;
+        }
+      } catch { /* fall back to direct fetch */ }
+      transportMode = 'direct';
+      return transportMode;
+    })();
+    try { return await transportPromise; } finally { transportPromise = undefined; }
+  }
+
   function token() {
     return storage.getItem(TOKEN_KEY) || '';
   }
@@ -79,21 +129,28 @@
   async function request(path, options = {}) {
     const headers = { Accept: 'application/json', ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(options.headers || {}) };
     if (token()) headers.Authorization = `Bearer ${token()}`;
+    const mode = await chooseTransport();
+    const target = apiUrl(path);
+    const url = mode === 'proxy' ? proxyUrl(target) : target;
     let response;
     try {
-      response = await fetch(apiUrl(path), { ...options, headers });
-    } catch {
-      throw new Error('无法连接小剧场 API。若在远程 SillyTavern 中使用，请检查 API 的 CORS 配置。');
+      response = await fetchWithTimeout(url, { ...options, headers });
+    } catch (error) {
+      const detail = error?.name === 'AbortError' ? '请求超时' : '无法连接';
+      throw new Error(`${detail}小剧场，请检查网络、网站地址或酒馆的跨域/代理配置。`);
     }
     const text = await response.text();
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch { data = null; }
     if (!response.ok) {
-      if (response.status === 401) {
+      if (response.status === 401 && token() && path !== '/api/guest/login') {
         clearSession();
         render();
       }
       throw new Error(data?.message || text.slice(0, 160) || `请求失败（${response.status}）`);
+    }
+    if (path === '/api/guest/login' && (!data?.token || typeof data.token !== 'string')) {
+      throw new Error('登录响应缺少会话令牌，请检查网站地址或接口版本。');
     }
     return data;
   }
@@ -362,7 +419,24 @@
       const el = event.target;
       const key = el.dataset.setting;
       if (!key) return;
-      settings[key] = el.type === 'checkbox' ? el.checked : el.value.trim();
+      const value = el.type === 'checkbox' ? el.checked : el.value.trim();
+      if (key === 'apiBaseUrl') {
+        try {
+          const nextUrl = new URL(value || DEFAULT_API);
+          if (!['http:', 'https:'].includes(nextUrl.protocol) || nextUrl.username || nextUrl.password) throw new Error();
+          settings.apiBaseUrl = nextUrl.href.replace(/\/$/, '');
+        } catch {
+          message('网站地址无效，请填写 http 或 https 地址。', 'error');
+          renderSettings();
+          return;
+        }
+        clearSession();
+        currentPlay = null;
+        panel.dataset.loaded = '';
+        resetTransport();
+      } else {
+        settings[key] = value;
+      }
       saveSettings();
     });
     box.querySelector('.inline-drawer-content').addEventListener('click', async (event) => {
@@ -382,17 +456,29 @@
     const menu = document.querySelector('#extensionsMenu');
     if (!menu) {
       wandObserver ??= new MutationObserver(registerWand);
-      wandObserver.observe(document.body, { childList: true });
+      wandObserver.observe(document.body, { childList: true, subtree: true });
       return;
     }
     wandObserver?.disconnect();
     wandObserver = null;
     menu.querySelector('[data-xjc-wand-entry]')?.remove();
-    wandEntry = html('div', { class: 'extension_container', 'data-xjc-wand-entry': 'true' }, [
-      html('button', { class: 'menu_button menu_button_icon', type: 'button', title: '打开小剧场', 'aria-label': '打开小剧场', onclick: openPanel }, [
-        html('i', { class: 'fa-solid fa-list fa-fw', 'aria-hidden': 'true' }),
-        html('span', { text: '小剧场' }),
-      ]),
+    wandEntry = html('div', {
+      class: 'list-group-item flex-container flexGap5',
+      'data-xjc-wand-entry': 'true',
+      role: 'button',
+      tabindex: '0',
+      title: '打开小剧场',
+      'aria-label': '打开小剧场',
+      onclick: openPanel,
+      onkeydown: (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          openPanel();
+        }
+      },
+    }, [
+      html('div', { class: 'fa-solid fa-masks-theater extensionsMenuExtensionButton', 'aria-hidden': 'true' }),
+      html('span', { text: '小剧场' }),
     ]);
     menu.append(wandEntry);
   }

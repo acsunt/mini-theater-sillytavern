@@ -1,4 +1,4 @@
-.xjc-root {
+.xjc-root, .xjc-settings {
   --xjc-bg: var(--SmartThemeBlurTintColor, var(--SmartThemeBodyColor, #222));
   --xjc-panel: var(--SmartThemeChatTintColor, var(--SmartThemeBlurTintColor, #2d2d2d));
   --xjc-text: var(--SmartThemeBodyColor, #eee);
@@ -41,14 +41,28 @@
 .xjc-icon-button { margin-left: auto; font-size: 1.4em; line-height: 1; }
 .xjc-toolbar { align-items: stretch; margin-bottom: 10px; }
 .xjc-toolbar input { min-width: 0; flex: 1; }
-.xjc-login { display: grid; gap: 10px; width: min(260px, 100%); margin: 0 auto; text-align: center; }
-.xjc-login > input, .xjc-password-field { width: min(184px, 100%); justify-self: center; }
-.xjc-login input { min-width: 0; min-height: 36px; margin: 0; box-sizing: border-box; text-align: center; }
+.xjc-login { display: grid; gap: 12px; width: min(320px, 100%); margin: 0 auto; text-align: center; }
+.xjc-login > input, .xjc-password-field { width: 100%; justify-self: center; }
+.xjc-login input, .xjc-toolbar input, .xjc-site-label input {
+  min-width: 0;
+  min-height: 42px;
+  box-sizing: border-box;
+  border: 1px solid var(--xjc-border);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--xjc-bg) 72%, transparent);
+  color: var(--xjc-text);
+  padding: 9px 13px;
+  text-align: left;
+  box-shadow: inset 0 1px 2px rgba(0,0,0,.16);
+}
+.xjc-login input::placeholder, .xjc-toolbar input::placeholder, .xjc-site-label input::placeholder { color: var(--xjc-muted); opacity: .9; }
+.xjc-login input:focus, .xjc-toolbar input:focus, .xjc-site-label input:focus { outline: 2px solid color-mix(in srgb, var(--xjc-accent) 55%, transparent); outline-offset: 1px; border-color: var(--xjc-accent); }
 .xjc-password-field { position: relative; }
-.xjc-password-field input { width: 100%; padding-inline: 34px; }
-.xjc-login .xjc-password-toggle { position: absolute; right: 0; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; }
+.xjc-password-field input { width: 100%; padding-right: 48px; }
+.xjc-login .xjc-password-toggle { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; background: transparent; color: var(--xjc-muted); }
+.xjc-login .xjc-password-toggle:hover { color: var(--xjc-text); }
 .xjc-password-toggle svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.xjc-login .xjc-primary { width: 150px; justify-self: center; }
+.xjc-login .xjc-primary { width: 180px; min-height: 42px; justify-self: center; }
 .xjc-settings { display: grid; gap: 10px; }
 .xjc-login button, .xjc-toolbar button, .xjc-actions button, .xjc-detail-header button, .xjc-settings button, .xjc-icon-button {
   border: 1px solid var(--xjc-border);
