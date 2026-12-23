@@ -1,0 +1,341 @@
+(() => {
+  'use strict';
+
+  const MODULE = 'xjcChajian';
+  const ROOT_ID = 'xjc-chajian-root';
+  const BALL_ID = 'xjc-chajian-floating-ball';
+  const TOKEN_KEY = 'xjc-chajian.guest-token';
+  const WORLD_KEY = 'xjc-chajian.guest-world';
+  const DEFAULT_API = 'https://mini-theater-review-loop.pages.dev';
+  const DEFAULT_SETTINGS = {
+    apiBaseUrl: DEFAULT_API,
+    magicWandEnabled: true,
+    floatingBallEnabled: true,
+    followTheme: true,
+  };
+
+  let settings;
+  let root;
+  let panel;
+  let floatingBall;
+  let wandAction;
+  let currentPlay = null;
+  let currentPage = 1;
+  let searchText = '';
+  let loading = false;
+  let sendBusy = false;
+  let disposed = false;
+  const listeners = [];
+
+  const context = () => window.SillyTavern?.getContext?.() ?? {};
+  const storage = window.localStorage;
+
+  function getSettings() {
+    const ctx = context();
+    ctx.extensionSettings ??= {};
+    const existing = ctx.extensionSettings[MODULE];
+    settings = { ...DEFAULT_SETTINGS, ...(existing && typeof existing === 'object' ? existing : {}) };
+    ctx.extensionSettings[MODULE] = settings;
+    ctx.saveSettingsDebounced?.();
+    return settings;
+  }
+
+  function saveSettings() {
+    const ctx = context();
+    if (ctx.extensionSettings) ctx.extensionSettings[MODULE] = settings;
+    ctx.saveSettingsDebounced?.();
+    refreshEntryPoints();
+    renderSettings();
+  }
+
+  function apiUrl(path) {
+    return `${String(settings.apiBaseUrl || DEFAULT_API).replace(/\/$/, '')}${path}`;
+  }
+
+  function token() {
+    return storage.getItem(TOKEN_KEY) || '';
+  }
+
+  function world() {
+    try { return JSON.parse(storage.getItem(WORLD_KEY) || 'null'); } catch { return null; }
+  }
+
+  function setSession(data) {
+    if (data?.token) storage.setItem(TOKEN_KEY, data.token);
+    if (data?.world) storage.setItem(WORLD_KEY, JSON.stringify(data.world));
+  }
+
+  function clearSession() {
+    storage.removeItem(TOKEN_KEY);
+    storage.removeItem(WORLD_KEY);
+  }
+
+  async function request(path, options = {}) {
+    const headers = { Accept: 'application/json', ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(options.headers || {}) };
+    if (token()) headers.Authorization = `Bearer ${token()}`;
+    let response;
+    try {
+      response = await fetch(apiUrl(path), { ...options, headers });
+    } catch {
+      throw new Error('无法连接小剧场 API。若在远程 SillyTavern 中使用，请检查 API 的 CORS 配置。');
+    }
+    const text = await response.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch { data = null; }
+    if (!response.ok) {
+      if (response.status === 401) {
+        clearSession();
+        render();
+      }
+      throw new Error(data?.message || text.slice(0, 160) || `请求失败（${response.status}）`);
+    }
+    return data;
+  }
+
+  const api = {
+    defaultWorld: () => request('/api/guest/default-world'),
+    me: () => request('/api/guest/me'),
+    login: (username, password) => request('/api/guest/login', { method: 'POST', body: JSON.stringify({ username, password }) }),
+    logout: () => request('/api/guest/logout', { method: 'POST' }).catch(() => undefined),
+    plays: (page, search) => request(`/api/plays?page=${page}&pageSize=30${search ? `&search=${encodeURIComponent(search)}` : ''}`),
+    play: (id) => request(`/api/plays/${encodeURIComponent(id)}`),
+  };
+
+  function html(tag, attrs = {}, children = []) {
+    const el = document.createElement(tag);
+    Object.entries(attrs).forEach(([key, value]) => {
+      if (key === 'text') el.textContent = value;
+      else if (key === 'class') el.className = value;
+      else if (key.startsWith('on') && typeof value === 'function') el.addEventListener(key.slice(2), value);
+      else if (value !== false && value != null) el.setAttribute(key, value === true ? '' : String(value));
+    });
+    for (const child of children) el.append(child);
+    return el;
+  }
+
+  function message(text, kind = 'info') {
+    const node = root?.querySelector('.xjc-message');
+    if (!node) return;
+    node.textContent = text || '';
+    node.dataset.kind = kind;
+  }
+
+  function openPanel() {
+    if (!panel) createPanel();
+    panel.hidden = false;
+    render();
+    if (token() && !panel.dataset.loaded) loadPlays();
+  }
+
+  function closePanel() { if (panel) panel.hidden = true; }
+
+  function createPanel() {
+    root = html('div', { id: ROOT_ID, class: 'xjc-root' });
+    panel = html('section', { class: 'xjc-panel', role: 'dialog', 'aria-label': '小剧场', hidden: '' });
+    root.append(panel);
+    document.body.append(root);
+    panel.addEventListener('click', handlePanelClick);
+  }
+
+  function render() {
+    if (!panel) return;
+    panel.replaceChildren();
+    const title = html('div', { class: 'xjc-header' }, [
+      html('strong', { text: '小剧场' }),
+      html('span', { class: 'xjc-world', text: world()?.name || '' }),
+      html('button', { class: 'xjc-icon-button', type: 'button', 'data-action': 'close', 'aria-label': '关闭', text: '×' }),
+    ]);
+    panel.append(title);
+    if (!token()) renderLogin(); else renderBrowser();
+  }
+
+  function renderLogin() {
+    const form = html('form', { class: 'xjc-login', 'data-form': 'login' });
+    const hint = html('p', { class: 'xjc-muted', text: '使用小剧场游客账号登录，登录后将显示该账号所属世界的内容。' });
+    const user = html('input', { name: 'username', placeholder: '游客账号', autocomplete: 'username', required: '' });
+    const pass = html('input', { name: 'password', type: 'password', placeholder: '游客密码', autocomplete: 'current-password', required: '' });
+    form.append(hint, user, pass, html('button', { class: 'xjc-primary', type: 'submit', text: '进入世界' }));
+    const w = world();
+    if (w?.name) form.append(html('p', { class: 'xjc-muted', text: `上次登录世界：${w.name}` }));
+    panel.append(form, html('div', { class: 'xjc-message', role: 'status' }));
+    api.defaultWorld().then((data) => {
+      const next = data?.world || data;
+      if (next?.name && !w) form.querySelector('.xjc-muted').textContent = `当前世界：${next.name}`;
+    }).catch(() => undefined);
+  }
+
+  function renderBrowser() {
+    if (currentPlay) renderDetail();
+    else {
+      const toolbar = html('form', { class: 'xjc-toolbar', 'data-form': 'search' }, [
+        html('input', { name: 'search', value: searchText, placeholder: '搜索标题、作者或分类' }),
+        html('button', { class: 'xjc-primary', type: 'submit', text: '搜索' }),
+        html('button', { type: 'button', 'data-action': 'logout', text: '切换账号' }),
+      ]);
+      panel.append(toolbar, html('div', { class: 'xjc-message', role: 'status' }), html('div', { class: 'xjc-list', 'data-list': '' }));
+      if (loading) panel.querySelector('[data-list]').append(html('p', { class: 'xjc-muted', text: '加载中…' }));
+      else if (!panel.dataset.loaded) panel.querySelector('[data-list]').append(html('p', { class: 'xjc-muted', text: '正在读取小剧场…' }));
+      else if (!panel.dataset.items) panel.querySelector('[data-list]').append(html('p', { class: 'xjc-muted', text: '暂无内容' }));
+    }
+  }
+
+  function renderDetail() {
+    const play = currentPlay;
+    panel.append(html('div', { class: 'xjc-detail-header' }, [
+      html('button', { type: 'button', 'data-action': 'back', text: '‹ 返回列表' }),
+      html('button', { type: 'button', 'data-action': 'logout', text: '切换账号' }),
+    ]));
+    panel.append(html('h2', { text: play.title || '未命名小剧场' }));
+    panel.append(html('p', { class: 'xjc-meta', text: [play.authorName, play.category].filter(Boolean).join(' · ') }));
+    if (play.summary) panel.append(html('p', { class: 'xjc-summary', text: play.summary }));
+    panel.append(html('pre', { class: 'xjc-content', text: play.content || play.contentPreview || '暂无正文' }));
+    panel.append(html('div', { class: 'xjc-actions' }, [
+      html('button', { type: 'button', 'data-action': 'copy', text: '复制' }),
+      html('button', { class: 'xjc-primary', type: 'button', 'data-action': 'fill', text: '填入' }),
+      html('button', { class: 'xjc-primary', type: 'button', 'data-action': 'send', text: '发送' }),
+    ]), html('div', { class: 'xjc-message', role: 'status' }));
+  }
+
+  async function loadPlays() {
+    if (loading) return;
+    loading = true; panel.dataset.loaded = ''; render();
+    try {
+      const data = await api.plays(currentPage, searchText);
+      const items = Array.isArray(data) ? data : (data?.items || data?.plays || []);
+      panel.dataset.items = '1';
+      const list = panel.querySelector('[data-list]');
+      if (list) {
+        list.replaceChildren(...items.map((play) => html('button', { class: 'xjc-card', type: 'button', 'data-play-id': play.id }, [
+          html('strong', { text: play.title || '未命名小剧场' }),
+          html('span', { text: [play.authorName, play.category].filter(Boolean).join(' · ') }),
+          html('small', { text: play.summary || play.contentPreview || '' }),
+        ])));
+        if (!items.length) list.append(html('p', { class: 'xjc-muted', text: '暂无内容' }));
+      }
+    } catch (error) { message(error.message, 'error'); }
+    finally { loading = false; }
+  }
+
+  async function openPlay(id) {
+    message('加载中…');
+    try { currentPlay = await api.play(id); render(); }
+    catch (error) { message(error.message, 'error'); }
+  }
+
+  function getChatInput() {
+    const ctx = context();
+    return ctx.chatInput || document.querySelector('#send_textarea, textarea[name="send_textarea"], textarea');
+  }
+
+  function fill(text) {
+    const input = getChatInput();
+    if (!input || input === panel.querySelector('input')) throw new Error('找不到 SillyTavern 聊天输入框。');
+    if (input instanceof HTMLTextAreaElement || input instanceof HTMLInputElement) {
+      const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')?.set;
+      setter?.call(input, text);
+    } else input.textContent = text;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    input.focus();
+  }
+
+  async function send(text) {
+    const ctx = context();
+    if (ctx.isGenerating?.()) throw new Error('当前正在生成，请稍后再发送。');
+    if (ctx.chatInput?.send) { await ctx.chatInput.send(text, { forceChId: ctx.chatId }); return; }
+    fill(text);
+    const button = document.querySelector('#send_but');
+    if (!button) throw new Error('当前 SillyTavern 版本没有可用的发送接口。');
+    button.click();
+  }
+
+  async function handlePanelClick(event) {
+    const button = event.target.closest('button');
+    if (!button) return;
+    const action = button.dataset.action;
+    try {
+      if (action === 'close') closePanel();
+      else if (action === 'back') { currentPlay = null; render(); loadPlays(); }
+      else if (action === 'logout') { await api.logout(); clearSession(); currentPlay = null; panel.dataset.loaded = ''; render(); }
+      else if (button.dataset.playId) await openPlay(button.dataset.playId);
+      else if (action === 'copy') { await navigator.clipboard.writeText(currentPlay.content || currentPlay.contentPreview || ''); message('已复制'); }
+      else if (action === 'fill') { fill(currentPlay.content || currentPlay.contentPreview || ''); message('已填入聊天输入框'); }
+      else if (action === 'send' && !sendBusy) { sendBusy = true; button.disabled = true; await send(currentPlay.content || currentPlay.contentPreview || ''); message('已发送'); button.disabled = false; sendBusy = false; }
+    } catch (error) { message(error.message || '操作失败', 'error'); sendBusy = false; button.disabled = false; }
+  }
+
+  function handlePanelSubmit(event) {
+    event.preventDefault();
+    const form = event.target;
+    if (form.dataset.form === 'login') {
+      const data = new FormData(form);
+      const submit = form.querySelector('button[type="submit"]');
+      submit.disabled = true;
+      api.login(String(data.get('username') || '').trim(), String(data.get('password') || '')).then((result) => {
+        setSession(result); panel.dataset.loaded = ''; render(); loadPlays();
+      }).catch((error) => { message(error.message, 'error'); submit.disabled = false; });
+    } else if (form.dataset.form === 'search') {
+      searchText = String(new FormData(form).get('search') || '').trim(); panel.dataset.loaded = ''; loadPlays();
+    }
+  }
+
+  function renderSettings() {
+    const host = document.querySelector('#extensions_settings2, #extensions_settings');
+    if (!host) return;
+    let box = document.querySelector('#xjc-chajian-settings');
+    if (!box) { box = html('div', { id: 'xjc-chajian-settings', class: 'xjc-settings' }); host.append(box); }
+    box.replaceChildren(
+      html('h4', { text: '小剧场' }),
+      settingToggle('magicWandEnabled', '显示魔法棒入口'),
+      settingToggle('floatingBallEnabled', '显示悬浮球入口'),
+      settingToggle('followTheme', '跟随 SillyTavern 主题'),
+      html('label', { class: 'xjc-setting-label' }, [html('span', { text: 'API 地址' }), html('input', { value: settings.apiBaseUrl, 'data-setting': 'apiBaseUrl', type: 'url' })]),
+      html('button', { type: 'button', 'data-xjc-setting-action': 'logout', text: '退出游客账号' }),
+    );
+    box.onchange = (event) => { const el = event.target; const key = el.dataset.setting; if (!key) return; settings[key] = el.type === 'checkbox' ? el.checked : el.value.trim(); saveSettings(); };
+    box.onclick = async (event) => { if (event.target.dataset.xjcSettingAction === 'logout') { await api.logout(); clearSession(); render(); } };
+  }
+
+  function settingToggle(key, label) { return html('label', { class: 'xjc-setting-label' }, [html('input', { type: 'checkbox', checked: settings[key], 'data-setting': key }), html('span', { text: label })]); }
+
+  function refreshEntryPoints() {
+    if (settings.magicWandEnabled) registerWand(); else unregisterWand();
+    if (settings.floatingBallEnabled) createBall(); else removeBall();
+  }
+
+  function registerWand() {
+    if (wandAction || !context().actions?.register) return;
+    try { wandAction = context().actions.register('xjc-chajian:open', { place: 'wand', label: '小剧场', icon: 'fa-list', run: openPanel }); } catch { wandAction = null; }
+  }
+
+  function unregisterWand() {
+    try { wandAction?.unregister?.(); } catch { /* keep cleanup best-effort */ }
+    wandAction = null;
+  }
+
+  function createBall() {
+    if (floatingBall) return;
+    floatingBall = html('button', { id: BALL_ID, class: 'xjc-floating-ball', type: 'button', 'aria-label': '打开小剧场', title: '小剧场', text: '剧' });
+    floatingBall.addEventListener('click', openPanel);
+    document.body.append(floatingBall);
+  }
+
+  function removeBall() { floatingBall?.remove(); floatingBall = null; }
+
+  function init() {
+    if (disposed) return;
+    getSettings();
+    createPanel();
+    renderSettings();
+    refreshEntryPoints();
+    const submit = (event) => { if (event.target.closest?.(`#${ROOT_ID}`)) handlePanelSubmit(event); };
+    document.addEventListener('submit', submit);
+    listeners.push(() => document.removeEventListener('submit', submit));
+    const onTheme = () => { if (settings.followTheme) root?.classList.toggle('xjc-follow-theme', true); };
+    window.addEventListener('theme-updated', onTheme);
+    listeners.push(() => window.removeEventListener('theme-updated', onTheme));
+  }
+
+  window.XJCChajian = { init, dispose: () => { disposed = true; unregisterWand(); removeBall(); listeners.splice(0).forEach((off) => off()); root?.remove(); document.querySelector('#xjc-chajian-settings')?.remove(); } };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true }); else init();
+})();
