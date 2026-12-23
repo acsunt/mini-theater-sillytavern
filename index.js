@@ -378,10 +378,16 @@
 
   function renderDetail() {
     const play = currentPlay;
-    panel.append(html('div', { class: 'xjc-detail-header' }, [
-      html('button', { type: 'button', 'data-action': 'back', text: '‹ 返回列表' }),
+    panel.append(html('div', { class: 'xjc-detail-header xjc-detail-title-row' }, [
+      html('button', {
+        class: 'xjc-detail-back-button',
+        type: 'button',
+        'data-action': 'back',
+        'aria-label': '返回列表',
+        title: '返回列表',
+      }, [html('span', { class: 'fa-solid fa-chevron-left', 'aria-hidden': 'true' })]),
+      html('h2', { text: play.title || `未命名${DISPLAY_NAME}` }),
     ]));
-    panel.append(html('h2', { text: play.title || `未命名${DISPLAY_NAME}` }));
     panel.append(html('p', { class: 'xjc-meta', text: [play.authorName, play.category].filter(Boolean).join(' · ') }));
     if (play.summary) panel.append(html('p', { class: 'xjc-summary', text: play.summary }));
     panel.append(html('pre', { class: 'xjc-content', text: play.content || play.contentPreview || '暂无正文' }));

@@ -98,6 +98,23 @@
 .xjc-card span, .xjc-card small, .xjc-meta, .xjc-muted { color: var(--xjc-muted); }
 .xjc-card small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .xjc-detail-header { justify-content: space-between; margin-bottom: 12px; }
+.xjc-detail-title-row { justify-content: flex-start; gap: 5px; }
+.xjc-detail-title-row h2 { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xjc-detail-back-button {
+  flex: 0 0 28px;
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 1px solid var(--xjc-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--xjc-text);
+  cursor: pointer;
+}
+.xjc-detail-back-button:hover, .xjc-detail-back-button:focus-visible { color: var(--xjc-accent); border-color: var(--xjc-accent); }
+.xjc-detail-back-button > span { color: currentColor; font-size: .85em; }
 .xjc-panel h2 { margin: 8px 0; }
 .xjc-summary { color: var(--xjc-muted); }
 .xjc-pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 12px 0 4px; }
