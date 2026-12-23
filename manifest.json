@@ -1,0 +1,10 @@
+{
+  "display_name": "小剧场",
+  "loading_order": 10,
+  "js": "index.js",
+  "css": "style.css",
+  "author": "小剧场",
+  "version": "0.1.0",
+  "homePage": "https://mini-theater-review-loop.pages.dev",
+  "minimum_client_version": "1.20.0"
+}
