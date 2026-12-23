@@ -127,8 +127,8 @@
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
-  max-height: 360px;
-  overflow: auto;
+  max-height: none;
+  overflow: visible;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;
@@ -140,6 +140,8 @@
   font-family: inherit;
   font-size: 15px;
   line-height: 1.7;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
   box-shadow: inset 0 1px 3px rgba(0,0,0,.22), 0 4px 14px rgba(0,0,0,.16);
 }
 .xjc-actions {
