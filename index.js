@@ -12,6 +12,8 @@
     magicWandEnabled: true,
     floatingBallEnabled: true,
     followTheme: true,
+    settingsCollapsed: false,
+    floatingBallPosition: { right: 20, bottom: 24 },
   };
 
   let settings;
@@ -35,6 +37,10 @@
     ctx.extensionSettings ??= {};
     const existing = ctx.extensionSettings[MODULE];
     settings = { ...DEFAULT_SETTINGS, ...(existing && typeof existing === 'object' ? existing : {}) };
+    settings.floatingBallPosition = {
+      ...DEFAULT_SETTINGS.floatingBallPosition,
+      ...(existing?.floatingBallPosition || {}),
+    };
     ctx.extensionSettings[MODULE] = settings;
     ctx.saveSettingsDebounced?.();
     return settings;
@@ -283,17 +289,35 @@
     const host = document.querySelector('#extensions_settings2, #extensions_settings');
     if (!host) return;
     let box = document.querySelector('#xjc-chajian-settings');
-    if (!box) { box = html('div', { id: 'xjc-chajian-settings', class: 'xjc-settings' }); host.append(box); }
+    if (!box) { box = html('div', { id: 'xjc-chajian-settings', class: 'xjc-settings inline-drawer' }); host.append(box); }
+    const collapsed = settings.settingsCollapsed;
     box.replaceChildren(
-      html('h4', { text: '小剧场' }),
-      settingToggle('magicWandEnabled', '显示魔法棒入口'),
-      settingToggle('floatingBallEnabled', '显示悬浮球入口'),
-      settingToggle('followTheme', '跟随 SillyTavern 主题'),
-      html('label', { class: 'xjc-setting-label' }, [html('span', { text: 'API 地址' }), html('input', { value: settings.apiBaseUrl, 'data-setting': 'apiBaseUrl', type: 'url' })]),
-      html('button', { type: 'button', 'data-xjc-setting-action': 'logout', text: '退出游客账号' }),
+      html('div', { class: 'inline-drawer-toggle xjc-settings-toggle', role: 'button', tabindex: '0' }, [
+        html('b', { text: '小剧场' }),
+        html('span', { class: 'xjc-settings-chevron', text: collapsed ? '▸' : '▾' }),
+      ]),
+      html('div', { class: 'inline-drawer-content', hidden: collapsed }, [
+        settingToggle('magicWandEnabled', '显示魔法棒入口'),
+        settingToggle('floatingBallEnabled', '显示悬浮球入口'),
+        settingToggle('followTheme', '跟随 SillyTavern 主题'),
+        html('label', { class: 'xjc-setting-label xjc-site-label' }, [html('span', { text: '网站地址' }), html('input', { value: settings.apiBaseUrl, 'data-setting': 'apiBaseUrl', type: 'url' })]),
+        html('button', { type: 'button', 'data-xjc-setting-action': 'logout', text: '退出游客账号' }),
+      ]),
     );
-    box.onchange = (event) => { const el = event.target; const key = el.dataset.setting; if (!key) return; settings[key] = el.type === 'checkbox' ? el.checked : el.value.trim(); saveSettings(); };
-    box.onclick = async (event) => { if (event.target.dataset.xjcSettingAction === 'logout') { await api.logout(); clearSession(); render(); } };
+    const toggle = box.querySelector('.xjc-settings-toggle');
+    const toggleCollapse = () => { settings.settingsCollapsed = !settings.settingsCollapsed; saveSettings(); };
+    toggle.addEventListener('click', toggleCollapse);
+    toggle.addEventListener('keydown', (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleCollapse(); } });
+    box.querySelector('.inline-drawer-content').addEventListener('change', (event) => {
+      const el = event.target;
+      const key = el.dataset.setting;
+      if (!key) return;
+      settings[key] = el.type === 'checkbox' ? el.checked : el.value.trim();
+      saveSettings();
+    });
+    box.querySelector('.inline-drawer-content').addEventListener('click', async (event) => {
+      if (event.target.dataset.xjcSettingAction === 'logout') { await api.logout(); clearSession(); render(); }
+    });
   }
 
   function settingToggle(key, label) { return html('label', { class: 'xjc-setting-label' }, [html('input', { type: 'checkbox', checked: settings[key], 'data-setting': key }), html('span', { text: label })]); }
@@ -315,9 +339,63 @@
 
   function createBall() {
     if (floatingBall) return;
-    floatingBall = html('button', { id: BALL_ID, class: 'xjc-floating-ball', type: 'button', 'aria-label': '打开小剧场', title: '小剧场', text: '剧' });
+    floatingBall = html('button', { id: BALL_ID, class: 'xjc-floating-ball', type: 'button', 'aria-label': '打开小剧场', title: '小剧场' });
+    floatingBall.innerHTML = '<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 5 28.8 16.2 41 17.3 31.8 25.3 34.6 37.2 24 31 13.4 37.2 16.2 25.3 7 17.3 19.2 16.2Z"/><path d="M18 21h12M18 26h8"/></svg>';
+    floatingBall.style.right = `${Math.max(8, Number(settings.floatingBallPosition.right) || 20)}px`;
+    floatingBall.style.bottom = `${Math.max(8, Number(settings.floatingBallPosition.bottom) || 24)}px`;
     floatingBall.addEventListener('click', openPanel);
+    makeBallDraggable();
     document.body.append(floatingBall);
+  }
+
+  function makeBallDraggable() {
+    let dragging = false;
+    let moved = false;
+    let startX = 0;
+    let startY = 0;
+    let startRight = 0;
+    let startBottom = 0;
+    const start = (event) => {
+      const point = event.touches?.[0] || event;
+      dragging = true;
+      moved = false;
+      startX = point.clientX;
+      startY = point.clientY;
+      const rect = floatingBall.getBoundingClientRect();
+      startRight = window.innerWidth - rect.right;
+      startBottom = window.innerHeight - rect.bottom;
+      floatingBall.classList.add('is-dragging');
+      event.preventDefault();
+    };
+    const move = (event) => {
+      if (!dragging) return;
+      const point = event.touches?.[0] || event;
+      const dx = point.clientX - startX;
+      const dy = point.clientY - startY;
+      if (Math.abs(dx) + Math.abs(dy) > 4) moved = true;
+      const rect = floatingBall.getBoundingClientRect();
+      const right = Math.max(8, Math.min(window.innerWidth - rect.width - 8, startRight - dx));
+      const bottom = Math.max(8, Math.min(window.innerHeight - rect.height - 8, startBottom - dy));
+      floatingBall.style.right = `${right}px`;
+      floatingBall.style.bottom = `${bottom}px`;
+      settings.floatingBallPosition = { right, bottom };
+    };
+    const end = () => {
+      if (!dragging) return;
+      dragging = false;
+      floatingBall.classList.remove('is-dragging');
+      if (moved) {
+        saveSettings();
+        floatingBall.dataset.suppressClick = '1';
+        window.setTimeout(() => delete floatingBall.dataset.suppressClick, 0);
+      }
+    };
+    const click = (event) => { if (floatingBall.dataset.suppressClick) { event.stopImmediatePropagation(); } };
+    floatingBall.addEventListener('pointerdown', start);
+    floatingBall.addEventListener('pointermove', move);
+    floatingBall.addEventListener('pointerup', end);
+    floatingBall.addEventListener('pointercancel', end);
+    floatingBall.addEventListener('click', click, true);
   }
 
   function removeBall() { floatingBall?.remove(); floatingBall = null; }

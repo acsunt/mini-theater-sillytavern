@@ -37,8 +37,10 @@
 .xjc-icon-button { margin-left: auto; font-size: 1.4em; line-height: 1; }
 .xjc-toolbar { align-items: stretch; margin-bottom: 10px; }
 .xjc-toolbar input { min-width: 0; flex: 1; }
-.xjc-login, .xjc-settings { display: grid; gap: 10px; }
-.xjc-login input, .xjc-toolbar input, .xjc-settings input[type="url"] { width: 100%; box-sizing: border-box; }
+.xjc-login { display: grid; gap: 10px; width: min(330px, 100%); margin: 12vh auto 0; }
+.xjc-login input { width: 100%; box-sizing: border-box; }
+.xjc-login .xjc-primary { width: 150px; justify-self: center; }
+.xjc-settings { display: grid; gap: 10px; }
 .xjc-login button, .xjc-toolbar button, .xjc-actions button, .xjc-detail-header button, .xjc-settings button, .xjc-icon-button {
   border: 1px solid var(--xjc-border);
   border-radius: 6px;
@@ -59,9 +61,14 @@
 .xjc-actions { flex-wrap: wrap; margin-top: 10px; }
 .xjc-message { min-height: 1.3em; margin: 8px 0; color: var(--xjc-muted); }
 .xjc-message[data-kind="error"] { color: #ff8e8e; }
+.xjc-settings-toggle { display: flex; align-items: center; justify-content: space-between; cursor: pointer; }
+.xjc-site-label { align-items: center; }
+.xjc-site-label > span { flex: 0 0 auto; white-space: nowrap; }
+.xjc-site-label input { width: min(360px, 100%); max-width: 360px; box-sizing: border-box; }
+.xjc-floating-ball { position: fixed; z-index: 9999; right: 20px; bottom: 24px; width: 46px; height: 46px; border: 1px solid var(--SmartThemeBorderColor, rgba(255,255,255,.25)); border-radius: 50%; background: var(--SmartThemeBlurTintColor, #333); color: var(--SmartThemeBodyColor, #fff); box-shadow: 0 4px 16px rgba(0,0,0,.3); cursor: pointer; }
 .xjc-setting-label { display: flex; align-items: center; gap: 8px; }
 .xjc-setting-label span { flex: 1; }
-.xjc-floating-ball { position: fixed; z-index: 9999; right: 20px; bottom: 24px; width: 46px; height: 46px; border: 1px solid var(--SmartThemeBorderColor, rgba(255,255,255,.25)); border-radius: 50%; background: var(--SmartThemeBlurTintColor, #333); color: var(--SmartThemeBodyColor, #fff); box-shadow: 0 4px 16px rgba(0,0,0,.3); cursor: pointer; }
+.xjc-floating-ball svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .xjc-floating-ball:hover, .xjc-floating-ball:focus-visible { outline: 2px solid var(--SmartThemeEmColor, #7eb6ff); }
 @media (max-width: 600px) {
   .xjc-panel { right: 8px; bottom: 70px; width: calc(100vw - 16px); max-height: calc(100vh - 90px); }
