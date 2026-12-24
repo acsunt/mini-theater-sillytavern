@@ -18,9 +18,11 @@
   right: auto;
   bottom: auto;
   transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
   width: min(440px, calc(100vw - 32px));
   max-height: min(720px, calc(100vh - 110px));
-  overflow: auto;
+  overflow: hidden;
   padding: 16px;
   box-sizing: border-box;
   border: 1px solid var(--xjc-border);
@@ -78,7 +80,7 @@
 }
 .xjc-update-badge:hover, .xjc-update-badge:focus-visible { filter: brightness(1.08); }
 .xjc-toolbar { display: flex; flex-wrap: nowrap; align-items: stretch; min-width: 0; margin-bottom: 10px; position: relative; }
-.xjc-search-clear { flex: 0 0 30px; min-width: 30px; margin-left: -38px; z-index: 1; border: 0; background: transparent; color: var(--xjc-muted); font-size: 1.25em; line-height: 1; cursor: pointer; }
+.xjc-search-clear { flex: 0 0 30px; min-width: 30px; margin-left: -38px; z-index: 1; border: 0 !important; outline: 0; background: transparent; color: var(--xjc-muted); font-size: 1.25em; line-height: 1; cursor: pointer; }
 .xjc-search-clear:hover { color: var(--xjc-text); }
 .xjc-toolbar input { min-width: 0; flex: 1 1 auto; }
 .xjc-toolbar select {
@@ -151,8 +153,8 @@
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
-  max-height: none;
-  overflow: visible;
+  max-height: min(420px, 45vh);
+  overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;
@@ -210,7 +212,10 @@
 .xjc-toolbar select { padding: 5px 8px; }
 .xjc-toolbar .xjc-search-button { padding: 0; }
 .xjc-active-category { margin: 2px 0 4px; color: var(--xjc-muted); font-size: .88em; }
-.xjc-list { display: block; margin-top: 0; padding-top: 0; }
+.xjc-list { display: block; flex: 1 1 auto; min-height: 0; overflow-y: auto; margin-top: 0; padding-top: 0; }
+.xjc-detail-nav { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 8px 0; }
+.xjc-detail-nav button { display: grid; place-items: center; min-width: 34px; min-height: 32px; border: 1px solid var(--xjc-border); border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
+.xjc-detail-nav button:disabled { cursor: default; opacity: .45; }
 .xjc-loading, .xjc-detail-loading { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 56px; text-align: center; }
 .xjc-loading { flex-wrap: wrap; color: var(--xjc-muted); }
 .xjc-loading progress { width: 100%; height: 8px; accent-color: var(--xjc-accent); }

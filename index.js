@@ -45,7 +45,10 @@
   let listScrollTop = 0;
   let listSnapshotIds = [];
   let searchText = '';
+  let searchDraft = '';
   let categoryFilter = '';
+  let categoryDraft = '';
+  let detailRequestGeneration = 0;
   let allPlays = [];
   let pendingPlays = null;
   let pendingVersion = '';
@@ -67,6 +70,8 @@
     determinate: false,
     percent: 0,
   };
+  let downloadStatus = 'idle';
+  let activeDownloadController = null;
   let transportMode = 'unknown';
   let transportBaseUrl = '';
   let transportPromise;
@@ -189,13 +194,19 @@
   }
 
   async function fetchWithTimeout(url, options = {}, timeout = 6000) {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), timeout);
+    const controller = options.signal ? null : new AbortController();
+    const signal = options.signal || controller.signal;
+    const timer = window.setTimeout(() => controller?.abort(), timeout);
     try {
-      return await fetch(url, { ...options, signal: controller.signal });
+      return await fetch(url, { ...options, signal });
     } finally {
       window.clearTimeout(timer);
     }
+  }
+
+  function abortDownload() {
+    activeDownloadController?.abort();
+    activeDownloadController = null;
   }
 
   async function chooseTransport(forceProbe = false) {
@@ -359,6 +370,21 @@
     return Array.isArray(data) ? data : (data?.items || data?.plays || []);
   }
 
+  function displayText(value, fallback = '') {
+    if (value == null) return fallback;
+    const text = String(value).trim();
+    return text && text !== 'null' && text !== 'undefined' ? text : fallback;
+  }
+
+  function categoryParts(value) {
+    const values = Array.isArray(value) ? value : String(value ?? '').split('|');
+    return [...new Set(values.map((item) => displayText(item)).filter(Boolean))];
+  }
+
+  function authorCategoryText(play) {
+    return [displayText(play?.authorName), ...categoryParts(play?.category)].filter(Boolean).join(' · ');
+  }
+
   function hasCompleteContent(items) {
     return Array.isArray(items) && items.length > 0 && items.every((play) => typeof play?.content === 'string');
   }
@@ -370,16 +396,16 @@
   function visiblePlays() {
     const query = searchText.trim().toLowerCase();
     return allPlays.filter((play) => {
-      const categories = String(play.category || '').split('|').map((item) => item.trim()).filter(Boolean);
+      const categories = categoryParts(play.category);
       if (categoryFilter && !categories.includes(categoryFilter)) return false;
       if (!query) return true;
-      return [play.title, play.authorName, play.category, play.summary, play.contentPreview]
+      return [play.title, play.authorName, categories.join(' '), play.summary, play.contentPreview]
         .some((value) => String(value || '').toLowerCase().includes(query));
     });
   }
 
   function categories() {
-    return [...new Set(allPlays.flatMap((play) => String(play.category || '未分类').split('|').map((item) => item.trim()).filter(Boolean)))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+    return [...new Set(allPlays.flatMap((play) => categoryParts(play.category)))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
   }
 
   function hasPendingUpdate() {
@@ -418,9 +444,9 @@
   }
 
   function listSummary(play) {
-    const summary = String(play.summary || '').trim();
-    const content = String(play.content || '').trim();
-    const preview = String(play.contentPreview || '').trim();
+    const summary = displayText(play?.summary);
+    const content = displayText(play?.content);
+    const preview = displayText(play?.contentPreview);
     if (!summary || summary === content || summary === preview) return '暂无简介';
     return summary;
   }
@@ -436,7 +462,7 @@
     list.replaceChildren(...pageItems.flatMap((play) => {
       const card = html('button', { class: 'xjc-card', type: 'button', 'data-play-id': play.id }, [
         html('strong', { text: play.title || `未命名${DISPLAY_NAME}` }),
-        html('span', { text: [play.authorName, play.category].filter(Boolean).join(' · ') }),
+        html('span', { text: authorCategoryText(play) }),
       ]);
       const summary = listSummary(play);
       if (summary !== '暂无简介') card.append(html('small', { text: summary }));
@@ -467,7 +493,7 @@
     const target = apiUrl(path);
     const url = mode === 'proxy' ? proxyUrl(target) : target;
     let response;
-    try { response = await fetchWithTimeout(url, { headers: { Accept: 'application/json, application/gzip' } }, 12000); } catch { throw connectionError(); }
+    try { response = await fetchWithTimeout(url, { headers: { Accept: 'application/json, application/gzip' }, signal: options.signal }, options.headersTimeout || 12000); } catch (error) { throw error?.name === 'AbortError' ? error : connectionError(); }
     if (!response.ok) throw new Error(`数据包请求失败（${response.status}）`);
     if (!path.endsWith('.gz')) return response.json();
     const reader = response.body?.getReader();
@@ -476,7 +502,11 @@
     const total = Number(options.totalBytes || response.headers.get('content-length') || 0);
     if (reader) {
       while (true) {
-        const part = await reader.read();
+        let idleTimer;
+        const idleTimeout = Number(options.idleTimeout || 30000);
+        const idle = new Promise((_, reject) => { idleTimer = window.setTimeout(() => reject(new Error('数据包下载超时：长时间没有收到新数据。')), idleTimeout); });
+        let part;
+        try { part = await Promise.race([reader.read(), idle]); } finally { window.clearTimeout(idleTimer); }
         if (part.done) break;
         chunks.push(part.value);
         loaded += part.value.byteLength;
@@ -500,7 +530,7 @@
     }
     if (typeof DecompressionStream === 'undefined') {
       if (!fallbackPath) throw new Error('当前环境不支持压缩数据包。');
-      return fetchStaticJson(fallbackPath);
+      return fetchStaticJson(fallbackPath, '', '', { ...options, signal: options.signal });
     }
     const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
     return JSON.parse(await new Response(stream).text());
@@ -508,7 +538,7 @@
 
   async function fetchBundleEntry(entry, options = {}) {
     if (!entry?.url) throw new Error('数据包地址缺失。');
-    const bundle = await fetchStaticJson(entry.url, entry.plainUrl, entry.sha256, { totalBytes: entry.compressedBytes, onProgress: options.onProgress });
+    const bundle = await fetchStaticJson(entry.url, entry.plainUrl, entry.sha256, { totalBytes: entry.compressedBytes, signal: options.signal, headersTimeout: options.headersTimeout, idleTimeout: options.idleTimeout, onProgress: options.onProgress });
     if (!bundle || Number(bundle.schemaVersion) !== 1 || String(bundle.worldId) !== String(world()?.id ?? world()?.name ?? '') || String(bundle.bundleVersion) !== String(entry.version) || !Array.isArray(bundle.items)) throw new Error('数据包格式或世界不匹配。');
     return bundle;
   }
@@ -516,7 +546,7 @@
   async function fetchBundleSnapshot(fromVersion = '', options = {}) {
     if (options.deltaOnly && !fromVersion) throw new Error('当前没有可用的增量数据包，请先下载全量包。');
     setDownloadProgress({ phase: 'checking', label: '正在检查小剧场数据更新…' });
-    const manifest = await fetchStaticJson('/public-data/manifest.json');
+    const manifest = await fetchStaticJson('/public-data/manifest.json', '', '', { signal: options.signal, headersTimeout: options.headersTimeout, idleTimeout: options.idleTimeout });
     if (!manifest || Number(manifest.schemaVersion) !== 1 || !manifest.worlds || typeof manifest.worlds !== 'object' || (manifest.deltas != null && typeof manifest.deltas !== 'object')) throw new Error('数据包清单格式无效。');
     const worldId = String(world()?.id ?? world()?.name ?? '');
     const entry = manifest?.worlds?.[worldId];
@@ -549,6 +579,9 @@
       setDownloadProgress({ phase: 'delta-bundle', loadedBytes: 0, totalBytes: Number(delta.compressedBytes || 0) });
       const patch = await fetchStaticJson(delta.url, delta.plainUrl, delta.sha256, {
         totalBytes: delta.compressedBytes,
+        signal: options.signal,
+        headersTimeout: options.headersTimeout,
+        idleTimeout: options.idleTimeout,
         onProgress: options.onProgress,
       });
       if (!patch || Number(patch.schemaVersion) !== 1 || String(patch.worldId) !== worldId || String(patch.fromVersion) !== String(delta.fromVersion) || String(patch.toVersion) !== String(delta.toVersion) || !Array.isArray(patch.added) || !Array.isArray(patch.updated) || !Array.isArray(patch.deleted)) throw new Error('增量数据包格式无效。');
@@ -641,8 +674,13 @@
 
   async function runExperimentalDownload(mode) {
     if (syncing) return;
+    abortDownload();
+    activeDownloadController = new AbortController();
+    const controller = activeDownloadController;
     syncing = true;
     loading = true;
+    downloadStatus = 'running';
+    clearDownloadProgress();
     sessionGeneration += 1;
     const generation = sessionGeneration;
     const scope = cacheKey();
@@ -651,6 +689,7 @@
     try {
       const bundle = await fetchBundleSnapshot(mode === 'delta' ? cacheVersion : '', {
         deltaOnly: mode === 'delta',
+        signal: controller.signal,
         onProgress: (loaded, total) => {
           if (generation === sessionGeneration && scope === cacheKey()) setDownloadProgress({ loadedBytes: loaded, totalBytes: total });
         },
@@ -661,19 +700,21 @@
       cacheScope = scope;
       cacheBundleComplete = true;
       const saved = await writeCache(allPlays, cacheVersion, true);
-      if (!saved) throw new Error('缓存保存失败，本次内容仅暂存于当前会话。');
+      if (saved === false) throw new Error('缓存保存失败，本次内容仅暂存于当前会话。');
       clearPending(scope);
       panel.dataset.loaded = '1';
       panel.dataset.items = '1';
+      downloadStatus = 'complete';
       message(mode === 'delta' ? '增量数据包已下载并保存。' : '全量数据包已下载并保存。', 'info');
       setDownloadProgress({ phase: 'complete', label: mode === 'delta' ? '增量数据包已下载并保存。' : '全量数据包已下载并保存。' });
     } catch (error) {
+      downloadStatus = error?.name === 'AbortError' ? 'idle' : 'error';
       message(error.message || '数据包下载失败。', 'error');
     } finally {
+      if (activeDownloadController === controller) activeDownloadController = null;
       loading = false;
       syncing = false;
       render();
-      clearDownloadProgress();
     }
   }
 
@@ -681,6 +722,7 @@
     if (!window.confirm('确定删除当前插件的本地缓存吗？')) return;
     const scope = bundleScope();
     sessionGeneration += 1;
+    abortDownload();
     clearContentCache(scope);
     currentPlay = null;
     detailLoading = false;
@@ -702,7 +744,7 @@
         html('button', { type: 'button', class: randomMode === 'repeatable' ? 'xjc-primary' : '', 'data-action': 'random-mode-repeatable', text: '完全随机' }),
         html('button', { type: 'button', class: randomMode === 'unique' ? 'xjc-primary' : '', 'data-action': 'random-mode-unique', text: '不重复随机' }),
       ]),
-      randomResult ? html('button', { class: 'xjc-card xjc-random-result', type: 'button', 'data-play-id': randomResult.id }, [html('strong', { text: randomResult.title || `未命名${DISPLAY_NAME}` }), html('span', { text: [randomResult.authorName, randomResult.category].filter(Boolean).join(' · ') })]) : null,
+      randomResult ? html('button', { class: 'xjc-card xjc-random-result', type: 'button', 'data-play-id': randomResult.id }, [html('strong', { text: displayText(randomResult.title, `未命名${DISPLAY_NAME}`) }), html('span', { text: authorCategoryText(randomResult) })]) : null,
       html('button', { class: 'xjc-primary', type: 'button', 'data-action': 'pick-random', disabled: !candidates.length, text: candidates.length ? '抽取一篇' : '暂无可抽取内容' }),
       randomMode === 'unique' ? html('button', { type: 'button', 'data-action': 'clear-random-seen', text: '重新开始不重复随机' }) : null,
     ].filter(Boolean));
@@ -721,7 +763,8 @@
         html('button', { type: 'button', class: 'xjc-danger-button', 'data-action': 'delete-cache', text: '删除当前插件的本地缓存' }),
       ]),
       loading ? progressNode() : null,
-      html('div', { class: 'xjc-message', role: 'status' }),
+      html('div', { class: 'xjc-message', role: 'status', text: downloadStatus === 'complete' ? (downloadProgress.label || '数据包已下载并保存。') : downloadStatus === 'error' ? '数据包下载失败，请检查网络后重试。' : '' }),
+      downloadStatus === 'error' ? html('button', { type: 'button', 'data-action': 'download-retry', class: 'xjc-primary', text: '重试下载' }) : null,
     ].filter(Boolean));
   }
 
@@ -800,7 +843,10 @@
         detailLoading = false;
         detailError = '';
         render();
-        requestAnimationFrame(() => { if (panel) panel.scrollTop = Math.min(listScrollTop, Math.max(0, panel.scrollHeight - panel.clientHeight)); });
+        requestAnimationFrame(() => {
+          const list = panel?.querySelector('[data-list]');
+          if (list) list.scrollTop = Math.min(listScrollTop, Math.max(0, list.scrollHeight - list.clientHeight));
+        });
       } else {
         panelHistoryActive = false;
         closePanel(true);
@@ -825,8 +871,8 @@
     }
     const title = html('div', { class: 'xjc-header' }, [
       html('strong', { text: DISPLAY_NAME }),
-      html('span', { class: 'xjc-world', text: world()?.name || '' }),
-      username() ? html('span', { class: 'xjc-user', text: username(), title: username() }) : null,
+        html('span', { class: 'xjc-world', text: displayText(world()?.name) }),
+      displayText(username()) ? html('span', { class: 'xjc-user', text: displayText(username()), title: displayText(username()) }) : null,
       token() ? html('button', { class: 'xjc-icon-button', type: 'button', 'data-action': 'logout', 'aria-label': '切换账号', title: '切换账号' }, [html('span', { class: 'fa-solid fa-right-from-bracket', 'aria-hidden': 'true' })]) : null,
       token() ? html('button', { class: 'xjc-icon-button xjc-experimental-button', type: 'button', 'data-action': 'open-experimental', 'aria-label': '实验功能', title: '实验功能' }, [html('span', { class: 'fa-solid fa-flask', 'aria-hidden': 'true' })]) : null,
       token() ? html('button', { class: 'xjc-icon-button', type: 'button', 'data-action': 'open-random', 'aria-label': '随机抽取', title: '随机抽取' }, [html('span', { class: 'fa-solid fa-dice', 'aria-hidden': 'true' })]) : null,
@@ -876,14 +922,16 @@
   function renderBrowser() {
     if (currentPlay || detailLoading || detailError) renderDetail();
     else {
+      searchDraft = searchText;
+      categoryDraft = categoryFilter;
       const categoryOptions = [html('option', { value: '', text: '全部分类' }), ...categories().map((category) => html('option', { value: category, text: category }))];
       const toolbar = html('form', { class: 'xjc-toolbar', 'data-form': 'search' }, [
-        html('input', { name: 'search', value: searchText, placeholder: '搜索标题、作者或分类', 'aria-label': '搜索小剧场' }),
-        searchText ? html('button', { class: 'xjc-search-clear', type: 'button', 'data-action': 'clear-search', 'aria-label': '清空搜索', title: '清空搜索', text: '×' }) : null,
-        html('select', { name: 'category', value: categoryFilter, 'aria-label': '按分类筛选' }, categoryOptions),
+        html('input', { name: 'search', value: searchDraft, placeholder: '搜索标题、作者或分类', 'aria-label': '搜索小剧场' }),
+        searchDraft ? html('button', { class: 'xjc-search-clear', type: 'button', 'data-action': 'clear-search', 'aria-label': '清空搜索', title: '清空搜索', text: '×' }) : null,
+        html('select', { name: 'category', value: categoryDraft, 'aria-label': '按分类筛选' }, categoryOptions),
         html('button', { class: 'xjc-icon-button xjc-search-button', type: 'submit', 'aria-label': '搜索', title: '搜索' }, [html('span', { class: 'fa-solid fa-magnifying-glass', 'aria-hidden': 'true' })]),
       ]);
-      toolbar.querySelector('select').value = categoryFilter;
+      toolbar.querySelector('select').value = categoryDraft;
       panel.append(toolbar);
       if (categoryFilter) panel.append(html('div', { class: 'xjc-active-category', text: `当前分类：${categoryFilter}` }));
       panel.append(html('div', { class: 'xjc-message', role: 'status' }), html('div', { class: 'xjc-list', 'data-list': '' }));
@@ -906,11 +954,20 @@
       html('button', {
         class: 'xjc-detail-back-button', type: 'button', 'data-action': 'back', 'aria-label': '返回列表', title: '返回列表',
       }, [html('span', { class: 'fa-solid fa-chevron-left', 'aria-hidden': 'true' })]),
-      html('h2', { text: play.title || `未命名${DISPLAY_NAME}` }),
+      html('h2', { text: displayText(play.title, `未命名${DISPLAY_NAME}`) }),
     ]));
-    panel.append(html('p', { class: 'xjc-meta', text: [play.authorName, play.category].filter(Boolean).join(' · ') }));
-    if (play.summary) panel.append(html('p', { class: 'xjc-summary', text: play.summary }));
-    const content = play.content || play.contentPreview || '';
+    panel.append(html('p', { class: 'xjc-meta', text: authorCategoryText(play) }));
+    const summary = displayText(play.summary);
+    if (summary) panel.append(html('p', { class: 'xjc-summary', text: summary }));
+    const content = displayText(play.content || play.contentPreview);
+    const detailIndex = listSnapshotIds.indexOf(String(play.id));
+    const previousDisabled = detailIndex <= 0;
+    const nextDisabled = detailIndex < 0 || detailIndex >= listSnapshotIds.length - 1;
+    panel.append(html('div', { class: 'xjc-detail-nav' }, [
+      html('button', { type: 'button', 'data-action': 'previous-detail', disabled: previousDisabled, 'aria-label': '上一条', title: '上一条' }, [html('span', { class: 'fa-solid fa-chevron-left', 'aria-hidden': 'true' })]),
+      html('span', { class: 'xjc-muted', text: detailIndex >= 0 ? `${detailIndex + 1} / ${listSnapshotIds.length}` : '' }),
+      html('button', { type: 'button', 'data-action': 'next-detail', disabled: nextDisabled, 'aria-label': '下一条', title: '下一条' }, [html('span', { class: 'fa-solid fa-chevron-right', 'aria-hidden': 'true' })]),
+    ]));
     panel.append(html('p', { class: 'xjc-meta', text: `字数：${content.length}` }));
     panel.append(html('pre', { class: 'xjc-content', text: content || '暂无正文' }));
     if (detailContinuations.length) {
@@ -1065,11 +1122,14 @@
     }
   }
 
-  async function openPlay(id) {
-    listScrollTop = panel?.scrollTop || 0;
+  async function openPlay(id, options = {}) {
+    const pushHistory = options.pushHistory !== false;
+    const requestGeneration = ++detailRequestGeneration;
+    const list = panel?.querySelector('[data-list]');
+    listScrollTop = list?.scrollTop || 0;
     listSnapshotIds = visiblePlays().map((item) => String(item.id));
     const cached = allPlays.find((item) => String(item.id) === String(id));
-    if (!detailHistoryActive) {
+    if (pushHistory && !detailHistoryActive) {
       history.pushState({ xjc: true, detail: true }, '', window.location.href);
       detailHistoryActive = true;
     }
@@ -1080,7 +1140,8 @@
     render();
     try {
       if (!currentPlay) currentPlay = await api.play(id);
-      if (currentPlay && !Array.isArray(currentPlay.continuations)) {
+      if (requestGeneration !== detailRequestGeneration || String(currentPlay?.id) !== String(id)) return;
+      if (!Array.isArray(currentPlay.continuations) && !cached?.content) {
         const continuationData = await api.continuations(id, 'asc');
         detailContinuations = Array.isArray(continuationData) ? continuationData : (continuationData?.items || continuationData?.continuations || []);
       } else {
@@ -1088,11 +1149,12 @@
       }
       if (currentPlay?.content) {
         allPlays = allPlays.map((item) => String(item.id) === String(id) ? { ...item, ...currentPlay, continuations: detailContinuations } : item);
-        void writeCache(allPlays, cacheVersion, cacheBundleComplete);
+        await writeCache(allPlays, cacheVersion, cacheBundleComplete);
       }
     } catch (error) {
-      detailError = error.message || '详情加载失败';
+      if (requestGeneration === detailRequestGeneration) detailError = error.message || '详情加载失败';
     } finally {
+      if (requestGeneration !== detailRequestGeneration) return;
       detailLoading = false;
       render();
     }
@@ -1154,7 +1216,7 @@
     try {
       if (action === 'close') closePanel();
       else if (action === 'apply-updates') await mergePendingPlays();
-      else if (action === 'clear-search') { searchText = ''; currentPage = 1; render(); }
+      else if (action === 'clear-search') { searchDraft = ''; searchText = ''; currentPage = 1; render(); }
       else if (action === 'open-experimental') { experimentalOpen = true; randomOpen = false; render(); }
       else if (action === 'open-random') { randomOpen = true; experimentalOpen = false; render(); }
       else if (action === 'close-random') { randomOpen = false; render(); }
@@ -1172,19 +1234,40 @@
             const picked = pool[Math.floor(Math.random() * pool.length)];
             seen.push(String(picked.id));
             storage.setItem(seenKey, JSON.stringify(seen));
-            randomResult = picked;
-          } else randomResult = candidates[Math.floor(Math.random() * candidates.length)];
-          render();
+            randomResult = null;
+            randomOpen = false;
+            await openPlay(picked.id);
+          } else {
+            const picked = candidates[Math.floor(Math.random() * candidates.length)];
+            randomResult = null;
+            randomOpen = false;
+            await openPlay(picked.id);
+          }
         }
       }
       else if (action === 'clear-random-seen') { storage.removeItem(`${CACHE_PREFIX}random:${encodeURIComponent(bundleScope())}`); randomResult = null; render(); }
       else if (action === 'close-experimental') { experimentalOpen = false; render(); }
       else if (action === 'download-full') await runExperimentalDownload('full');
       else if (action === 'download-delta') await runExperimentalDownload('delta');
+      else if (action === 'download-retry') await runExperimentalDownload('full');
       else if (action === 'delete-cache') await deleteLocalCache();
+      else if (action === 'previous-detail' || action === 'next-detail') {
+        const index = listSnapshotIds.indexOf(String(currentPlay?.id));
+        const nextIndex = index + (action === 'next-detail' ? 1 : -1);
+        if (nextIndex >= 0 && nextIndex < listSnapshotIds.length) await openPlay(listSnapshotIds[nextIndex], { pushHistory: false });
+      }
       else if (action === 'back') {
         if (detailHistoryActive) history.back();
-        else { currentPlay = null; detailLoading = false; detailError = ''; render(); requestAnimationFrame(() => { if (panel) panel.scrollTop = Math.min(listScrollTop, Math.max(0, panel.scrollHeight - panel.clientHeight)); }); }
+        else {
+          currentPlay = null;
+          detailLoading = false;
+          detailError = '';
+          render();
+          requestAnimationFrame(() => {
+            const list = panel?.querySelector('[data-list]');
+            if (list) list.scrollTop = Math.min(listScrollTop, Math.max(0, list.scrollHeight - list.clientHeight));
+          });
+        }
       }
       else if (action === 'logout') { await api.logout(); clearSession(); currentPlay = null; detailLoading = false; detailError = ''; panel.dataset.loaded = ''; render(); }
       else if (action === 'previous-page' || action === 'next-page') {
@@ -1219,24 +1302,19 @@
     } else if (form.dataset.form === 'search') {
       searchText = String(new FormData(form).get('search') || '').trim();
       categoryFilter = String(new FormData(form).get('category') || '').trim();
+      searchDraft = searchText;
+      categoryDraft = categoryFilter;
       currentPage = 1;
       render();
     }
   }
 
   function handlePanelInput(event) {
-    if (event.target.matches?.('[data-form="search"] input')) {
-      searchText = event.target.value;
-      render();
-    }
+    if (event.target.matches?.('[data-form="search"] input')) searchDraft = event.target.value;
   }
 
   function handlePanelChange(event) {
-    if (event.target.matches?.('[data-form="search"] select')) {
-      categoryFilter = event.target.value.trim();
-      currentPage = 1;
-      render();
-    }
+    if (event.target.matches?.('[data-form="search"] select')) categoryDraft = event.target.value.trim();
   }
 
   function renderSettings() {
