@@ -50,6 +50,14 @@
   let sendBusy = false;
   let disposed = false;
   let sessionGeneration = 0;
+  let downloadProgress = {
+    phase: 'idle',
+    label: '',
+    loadedBytes: 0,
+    totalBytes: 0,
+    determinate: false,
+    percent: 0,
+  };
   let transportMode = 'unknown';
   let transportBaseUrl = '';
   let transportPromise;
@@ -417,7 +425,7 @@
     clearContentCache(previousScope);
   }
 
-  async function fetchStaticJson(path, fallbackPath = '', expectedSha256 = '') {
+  async function fetchStaticJson(path, fallbackPath = '', expectedSha256 = '', options = {}) {
     const mode = await chooseTransport();
     const target = apiUrl(path);
     const url = mode === 'proxy' ? proxyUrl(target) : target;
@@ -425,7 +433,28 @@
     try { response = await fetchWithTimeout(url, { headers: { Accept: 'application/json, application/gzip' } }, 12000); } catch { throw connectionError(); }
     if (!response.ok) throw new Error(`数据包请求失败（${response.status}）`);
     if (!path.endsWith('.gz')) return response.json();
-    const bytes = new Uint8Array(await response.arrayBuffer());
+    const reader = response.body?.getReader();
+    const chunks = [];
+    let loaded = 0;
+    const total = Number(options.totalBytes || response.headers.get('content-length') || 0);
+    if (reader) {
+      while (true) {
+        const part = await reader.read();
+        if (part.done) break;
+        chunks.push(part.value);
+        loaded += part.value.byteLength;
+        options.onProgress?.(loaded, total);
+      }
+    } else {
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      chunks.push(bytes);
+      loaded = bytes.byteLength;
+      options.onProgress?.(loaded, total);
+    }
+    const bytes = new Uint8Array(loaded);
+    let offset = 0;
+    chunks.forEach((chunk) => { bytes.set(chunk, offset); offset += chunk.byteLength; });
+    options.onProgress?.(loaded, total);
     if (expectedSha256 && window.crypto?.subtle) {
       const digest = await window.crypto.subtle.digest('SHA-256', bytes);
       const actual = [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, '0')).join('');
@@ -439,20 +468,24 @@
     return JSON.parse(await new Response(stream).text());
   }
 
-  async function fetchBundleEntry(entry) {
+  async function fetchBundleEntry(entry, options = {}) {
     if (!entry?.url) throw new Error('数据包地址缺失。');
-    const bundle = await fetchStaticJson(entry.url, entry.plainUrl, entry.sha256);
+    const bundle = await fetchStaticJson(entry.url, entry.plainUrl, entry.sha256, { totalBytes: entry.compressedBytes, onProgress: options.onProgress });
     if (!bundle || Number(bundle.schemaVersion) !== 1 || String(bundle.worldId) !== String(world()?.id ?? world()?.name ?? '') || String(bundle.bundleVersion) !== String(entry.version) || !Array.isArray(bundle.items)) throw new Error('数据包格式或世界不匹配。');
     return bundle;
   }
 
-  async function fetchBundleSnapshot(fromVersion = '') {
+  async function fetchBundleSnapshot(fromVersion = '', options = {}) {
+    setDownloadProgress({ phase: 'checking', label: '正在检查小剧场数据更新…' });
     const manifest = await fetchStaticJson('/public-data/manifest.json');
     if (!manifest || Number(manifest.schemaVersion) !== 1 || !manifest.worlds || typeof manifest.worlds !== 'object' || (manifest.deltas != null && typeof manifest.deltas !== 'object')) throw new Error('数据包清单格式无效。');
     const worldId = String(world()?.id ?? world()?.name ?? '');
     const entry = manifest?.worlds?.[worldId];
     if (!entry) throw new Error('当前世界没有可用数据包。');
-    if (!fromVersion || String(fromVersion) === String(entry.version)) return fetchBundleEntry(entry);
+    if (!fromVersion || String(fromVersion) === String(entry.version)) {
+      setDownloadProgress({ phase: 'full-bundle', loadedBytes: 0, totalBytes: Number(entry.compressedBytes || 0) });
+      return fetchBundleEntry(entry, options);
+    }
 
     const fullBytes = Number(entry.compressedBytes || 0);
     const chain = [];
@@ -529,6 +562,49 @@
     });
     for (const child of children) el.append(child);
     return el;
+  }
+
+  function formatBytes(bytes) {
+    if (!Number.isFinite(bytes) || bytes <= 0) return '';
+    if (bytes < 1024) return `${Math.round(bytes)} B`;
+    const units = ['KB', 'MB', 'GB'];
+    let value = bytes;
+    let unit = -1;
+    while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit += 1; }
+    return `${value.toFixed(value >= 10 ? 0 : 1)} ${units[unit]}`;
+  }
+
+  function setDownloadProgress(patch = {}) {
+    downloadProgress = { ...downloadProgress, ...patch };
+    const total = Number(downloadProgress.totalBytes || 0);
+    const loaded = Math.max(0, Number(downloadProgress.loadedBytes || 0));
+    downloadProgress.loadedBytes = loaded;
+    downloadProgress.determinate = total > 0;
+    downloadProgress.percent = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
+    render();
+  }
+
+  function clearDownloadProgress() {
+    downloadProgress = { phase: 'idle', label: '', loadedBytes: 0, totalBytes: 0, determinate: false, percent: 0 };
+  }
+
+  function progressText() {
+    const progress = downloadProgress;
+    if (progress.phase === 'full-bundle') {
+      const amount = progress.determinate ? ` ${formatBytes(progress.loadedBytes)} / ${formatBytes(progress.totalBytes)}（${progress.percent}%）` : '';
+      return `正在下载完整数据包…${amount}`;
+    }
+    if (progress.phase === 'delta-bundle') return '正在下载增量数据包…';
+    if (progress.phase === 'checking') return '正在检查小剧场数据更新…';
+    if (progress.phase === 'fallback') return '完整数据包下载失败，正在使用接口回退…';
+    if (progress.phase === 'validating') return '正在校验并解压数据包…';
+    return progress.label || '正在准备小剧场数据…';
+  }
+
+  function progressNode() {
+    const text = html('span', { text: progressText() });
+    if (!downloadProgress.determinate) return html('div', { class: 'xjc-loading', role: 'status' }, [html('span', { class: 'xjc-spinner', 'aria-hidden': 'true' }), text]);
+    return html('div', { class: 'xjc-loading', role: 'status' }, [html('span', { class: 'xjc-spinner', 'aria-hidden': 'true' }), html('progress', { max: 100, value: downloadProgress.percent, 'aria-label': progressText() }), text]);
   }
 
   function message(text, kind = 'info') {
@@ -655,8 +731,8 @@
       panel.append(toolbar);
       if (categoryFilter) panel.append(html('div', { class: 'xjc-active-category', text: `当前分类：${categoryFilter}` }));
       panel.append(html('div', { class: 'xjc-message', role: 'status' }), html('div', { class: 'xjc-list', 'data-list': '' }));
-      if (loading) panel.querySelector('[data-list]').append(html('div', { class: 'xjc-loading', role: 'status', text: `正在加载${DISPLAY_NAME}…` }));
-      else if (!panel.dataset.loaded) panel.querySelector('[data-list]').append(html('div', { class: 'xjc-loading', role: 'status', text: `正在读取${DISPLAY_NAME}…` }));
+      if (loading) panel.querySelector('[data-list]').append(progressNode());
+      else if (!panel.dataset.loaded) panel.querySelector('[data-list]').append(progressNode());
       else renderList();
     }
   }
@@ -739,16 +815,16 @@
     }
     try {
       let check = null;
-      try { check = await api.check(cacheVersion); } catch { /* fallback to cached content when available */ }
+      const needsCompleteBundle = !hasCompleteContent(allPlays);
+      try { check = await api.check(cacheVersion); } catch { /* bundle download can still repair an incomplete cache */ }
       if (generation !== sessionGeneration || scope !== cacheKey()) return;
-      if (!force && !check && cacheScope === scope) {
+      if (!force && !check && !needsCompleteBundle && cacheScope === scope) {
         panel.dataset.loaded = '1';
         panel.dataset.items = '1';
         message('暂时无法检查更新，当前显示已缓存内容。', 'info');
         fallbackMessage = '暂时无法检查更新，当前显示已缓存内容。';
         return;
       }
-      const needsCompleteBundle = !hasCompleteContent(allPlays);
       if (!force && check && !check.changed && !needsCompleteBundle && cacheScope === scope) {
         clearPending();
         panel.dataset.loaded = '1';
@@ -757,24 +833,32 @@
       }
       let nextPlays;
       let nextVersion;
+      let bundleError = null;
       try {
-        const bundle = await fetchBundleSnapshot(cacheVersion);
+        const bundle = await fetchBundleSnapshot(cacheVersion, {
+          onProgress: (loaded, total) => {
+            if (generation === sessionGeneration && scope === cacheKey()) setDownloadProgress({ loadedBytes: loaded, totalBytes: total });
+          },
+        });
         nextPlays = bundle.items;
         nextVersion = String(bundle.bundleVersion || check?.version || cacheVersion || '');
-      } catch {
+      } catch (error) {
+        bundleError = error;
+        setDownloadProgress({ phase: 'fallback', label: `完整数据包下载失败，正在使用接口回退…（${error.message}）` });
+        if (needsCompleteBundle) throw new Error(`完整数据包下载失败：${error.message}`);
         const data = await api.plays(Boolean(check?.fresh));
         nextPlays = normalizePlayList(data);
+        if (!hasCompleteContent(nextPlays)) throw new Error(`完整数据包下载失败，接口回退也未提供完整正文：${error.message}`);
         nextVersion = String(check?.version || data?.version || cacheVersion || '');
       }
+      if (generation !== sessionGeneration || scope !== cacheKey()) return;
       if (generation !== sessionGeneration || scope !== cacheKey()) return;
       if (force || cacheScope !== scope) {
         allPlays = nextPlays;
         cacheVersion = nextVersion;
         if (!writeCache(allPlays, cacheVersion)) message('缓存保存失败，本次内容仅暂存于当前会话。', 'error');
-        clearPending();
-        panel.dataset.loaded = '1';
-        panel.dataset.items = '1';
-        currentPage = 1;
+        if (bundleError) message('已使用接口回退，完整数据包未下载成功。', 'info');
+        setDownloadProgress({ phase: bundleError ? 'fallback' : 'complete', label: bundleError ? '已使用接口回退，完整数据包未下载成功。' : '数据包已下载并保存。' });
       } else if (hasPlayChanges(allPlays, nextPlays)) {
         pendingPlays = nextPlays;
         pendingVersion = nextVersion;
@@ -798,8 +882,10 @@
     } finally {
       loading = false;
       syncing = false;
+      const completedPhase = downloadProgress.phase;
       render();
       if (fallbackMessage) message(fallbackMessage, 'info');
+      if (completedPhase !== 'fallback') clearDownloadProgress();
     }
   }
 

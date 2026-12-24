@@ -57,3 +57,20 @@ test('bundle storage validates schema, scope, metadata, and hashes', () => {
   assert.match(source, /patch\.baseRecordCount/);
   assert.match(source, /patch\.fromVersion/);
 });
+
+test('initial synchronization reports bundle progress and fallback truthfully', () => {
+  assert.match(source, /function setDownloadProgress\(/);
+  assert.match(source, /正在下载完整数据包/);
+  assert.match(source, /正在使用接口回退/);
+  assert.match(source, /html\('progress'/);
+  assert.match(source, /response\.body\?\.getReader\(\)/);
+  assert.match(source, /compressedBytes/);
+});
+
+test('panel and loading styles stay opaque and visible', () => {
+  const css = fs.readFileSync(path.join(import.meta.dirname, '..', 'style.css'), 'utf8');
+  assert.match(css, /\.xjc-panel[\s\S]*background: #242225 !important/);
+  assert.match(css, /\.xjc-panel::before[\s\S]*background: #242225 !important/);
+  assert.match(css, /\.xjc-loading/);
+  assert.match(css, /@keyframes xjc-spin/);
+});
