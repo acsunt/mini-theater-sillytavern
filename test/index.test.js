@@ -76,6 +76,30 @@ test('initial or incomplete caches force a static bundle and never API fallback'
   assert.doesNotMatch(sync, /api\.plays\(Boolean\(check\?\.fresh\)\)/);
 });
 
+test('experimental cache controls and forced login reload are wired', () => {
+  assert.match(source, /experimentalOpen/);
+  assert.match(source, /data-action.*open-experimental/);
+  assert.match(source, /runExperimentalDownload/);
+  assert.match(source, /deltaOnly/);
+  assert.match(source, /deleteLocalCache/);
+  assert.match(source, /storage\.removeItem\(previousCacheKey\)/);
+  assert.match(source, /data-action.*open-random/);
+  assert.match(source, /randomMode/);
+  assert.match(source, /clear-random-seen/);
+  assert.match(source, /continuations/);
+  assert.match(source, /api\.continuations/);
+  assert.match(source, /data-action.*clear-search/);
+  assert.match(source, /requestSubmit/);
+  assert.match(source, /listScrollTop/);
+});
+
+
+test('插件 GitHub 文档不得携带网站项目或部署地址', () => {
+  const readme = fs.readFileSync(path.join(import.meta.dirname, '..', 'README.md'), 'utf8');
+  const manifest = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', 'manifest.json'), 'utf8'));
+  assert.doesNotMatch(readme, /mini-theater-review-loop\.pages\.dev|xiaojuchang|D:\\vs\\baocode/i);
+  assert.equal(Object.hasOwn(manifest, 'homePage'), false);
+});
 test('panel and loading styles stay opaque and visible', () => {
   const css = fs.readFileSync(path.join(import.meta.dirname, '..', 'style.css'), 'utf8');
   assert.match(css, /\.xjc-panel[\s\S]*background: #242225 !important/);

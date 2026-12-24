@@ -51,7 +51,16 @@
 .xjc-header strong { font-size: 1.15em; }
 .xjc-world { flex: 1; color: var(--xjc-muted); font-size: .9em; }
 .xjc-user { max-width: 110px; overflow: hidden; color: var(--xjc-muted); font-size: .9em; text-overflow: ellipsis; white-space: nowrap; }
-.xjc-icon-button { display: grid; place-items: center; min-width: 34px; min-height: 34px; margin-left: auto; padding: 4px 8px; color: var(--xjc-text); font-size: 1.1em; line-height: 1; }
+.xjc-icon-button { display: grid; place-items: center; min-width: 34px; min-height: 34px; margin-left: 0; padding: 4px 8px; color: var(--xjc-text); font-size: 1.1em; line-height: 1; }
+.xjc-header .xjc-icon-button:first-of-type { margin-left: auto; }
+.xjc-experimental-header { display: flex; align-items: center; gap: 8px; }
+.xjc-experimental-header h2 { flex: 1; margin: 0; }
+.xjc-experimental-actions { display: grid; gap: 10px; margin-top: 14px; }
+.xjc-experimental-actions button { min-height: 40px; }
+.xjc-random-modes { display: flex; gap: 8px; margin: 12px 0; }
+.xjc-random-modes button { flex: 1; min-height: 38px; }
+.xjc-random-result { margin: 10px 0; }
+.xjc-danger-button { color: #ff9b9b !important; border-color: #b85c5c !important; }
 .xjc-icon-button:hover, .xjc-icon-button:focus-visible { color: var(--xjc-accent); border-color: var(--xjc-accent); }
 .xjc-icon-button > span { color: currentColor; }
 .xjc-update-badge {
@@ -68,7 +77,9 @@
   cursor: pointer;
 }
 .xjc-update-badge:hover, .xjc-update-badge:focus-visible { filter: brightness(1.08); }
-.xjc-toolbar { display: flex; flex-wrap: nowrap; align-items: stretch; min-width: 0; margin-bottom: 10px; }
+.xjc-toolbar { display: flex; flex-wrap: nowrap; align-items: stretch; min-width: 0; margin-bottom: 10px; position: relative; }
+.xjc-search-clear { flex: 0 0 30px; min-width: 30px; margin-left: -38px; z-index: 1; border: 0; background: transparent; color: var(--xjc-muted); font-size: 1.25em; line-height: 1; cursor: pointer; }
+.xjc-search-clear:hover { color: var(--xjc-text); }
 .xjc-toolbar input { min-width: 0; flex: 1 1 auto; }
 .xjc-toolbar select {
   flex: 0 1 125px;
@@ -176,6 +187,8 @@
   height: 28px;
   min-height: 28px;
   padding: 0;
+  display: grid;
+  place-items: center;
   border: 1px solid var(--xjc-border);
   border-radius: 6px;
   background: transparent;

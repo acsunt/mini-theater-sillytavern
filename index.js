@@ -13,7 +13,7 @@
   const BUNDLE_DB_VERSION = 2;
   const BUNDLE_STORE = 'content';
   const BUNDLE_PENDING_STORE = 'pending';
-  const CACHE_SCHEMA_VERSION = 1;
+  const CACHE_SCHEMA_VERSION = 2;
   const DEFAULT_API = 'https://mini-theater-review-loop.pages.dev';
   const DISPLAY_NAME = '不知名小剧场';
   const DEFAULT_SETTINGS = {
@@ -32,11 +32,18 @@
   let wandEntry;
   let wandObserver;
   let currentPlay = null;
+  let experimentalOpen = false;
+  let randomOpen = false;
+  let randomMode = 'repeatable';
+  let randomResult = null;
   let detailLoading = false;
+  let detailContinuations = [];
   let detailError = '';
   let panelHistoryActive = false;
   let detailHistoryActive = false;
   let currentPage = 1;
+  let listScrollTop = 0;
+  let listSnapshotIds = [];
   let searchText = '';
   let categoryFilter = '';
   let allPlays = [];
@@ -258,8 +265,11 @@
     try {
       const scope = cacheKey();
       const parsed = JSON.parse(storage.getItem(scope) || 'null');
-      if (!parsed || !Array.isArray(parsed.items)) return null;
-      return { ...parsed, schemaVersion: CACHE_SCHEMA_VERSION, scope };
+      if (!validCacheRecord(parsed, scope)) {
+        if (parsed) storage.removeItem(scope);
+        return null;
+      }
+      return parsed;
     } catch {
       storage.removeItem(cacheKey());
       return null;
@@ -328,11 +338,19 @@
   }
 
   function clearContentCache(scope = bundleScope()) {
-    const previousPendingKey = pendingKey();
+    const previousCacheKey = `${CACHE_PREFIX}${encodeURIComponent(scope)}`;
+    const previousPendingKey = `${PENDING_PREFIX}${encodeURIComponent(scope)}`;
     allPlays = [];
-    clearPending(scope, previousPendingKey);
+    pendingPlays = null;
+    pendingVersion = '';
+    pendingUpdateCount = 0;
     cacheVersion = '';
     cacheScope = '';
+    cacheBundleComplete = false;
+    try {
+      storage.removeItem(previousCacheKey);
+      storage.removeItem(previousPendingKey);
+    } catch { /* localStorage remains available as a fallback */ }
     panel?.removeAttribute('data-items');
     void clearBundleDb(scope);
   }
@@ -415,11 +433,15 @@
     const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
     currentPage = Math.min(currentPage, totalPages);
     const pageItems = items.slice((currentPage - 1) * pageSize, currentPage * pageSize);
-    list.replaceChildren(...pageItems.map((play) => html('button', { class: 'xjc-card', type: 'button', 'data-play-id': play.id }, [
-      html('strong', { text: play.title || `未命名${DISPLAY_NAME}` }),
-      html('span', { text: [play.authorName, play.category].filter(Boolean).join(' · ') }),
-      html('small', { text: listSummary(play) }),
-    ])));
+    list.replaceChildren(...pageItems.flatMap((play) => {
+      const card = html('button', { class: 'xjc-card', type: 'button', 'data-play-id': play.id }, [
+        html('strong', { text: play.title || `未命名${DISPLAY_NAME}` }),
+        html('span', { text: [play.authorName, play.category].filter(Boolean).join(' · ') }),
+      ]);
+      const summary = listSummary(play);
+      if (summary !== '暂无简介') card.append(html('small', { text: summary }));
+      return [card];
+    }));
     if (!pageItems.length) list.append(html('p', { class: 'xjc-muted', text: '暂无内容' }));
     if (totalPages > 1) list.append(html('div', { class: 'xjc-pager' }, [
       html('button', { type: 'button', 'data-action': 'previous-page', disabled: currentPage === 1, text: '‹' }),
@@ -430,10 +452,14 @@
   function clearSession() {
     sessionGeneration += 1;
     const previousScope = bundleScope();
+    clearContentCache(previousScope);
     storage.removeItem(TOKEN_KEY);
     storage.removeItem(WORLD_KEY);
     storage.removeItem(USER_KEY);
-    clearContentCache(previousScope);
+    currentPlay = null;
+    detailLoading = false;
+    detailError = '';
+    experimentalOpen = false;
   }
 
   async function fetchStaticJson(path, fallbackPath = '', expectedSha256 = '', options = {}) {
@@ -488,6 +514,7 @@
   }
 
   async function fetchBundleSnapshot(fromVersion = '', options = {}) {
+    if (options.deltaOnly && !fromVersion) throw new Error('当前没有可用的增量数据包，请先下载全量包。');
     setDownloadProgress({ phase: 'checking', label: '正在检查小剧场数据更新…' });
     const manifest = await fetchStaticJson('/public-data/manifest.json');
     if (!manifest || Number(manifest.schemaVersion) !== 1 || !manifest.worlds || typeof manifest.worlds !== 'object' || (manifest.deltas != null && typeof manifest.deltas !== 'object')) throw new Error('数据包清单格式无效。');
@@ -505,15 +532,25 @@
     let totalBytes = 0;
     while (cursor !== String(entry.version)) {
       const delta = Object.values(manifest.deltas || {}).find((item) => String(item.worldId) === worldId && String(item.fromVersion) === cursor);
-      if (!delta || !delta.url || !delta.sha256) return fetchBundleEntry(entry);
+      if (!delta || !delta.url || !delta.sha256) {
+        if (options.deltaOnly) throw new Error('当前没有可用的增量数据包。');
+        return fetchBundleEntry(entry, options);
+      }
       chain.push(delta);
       totalBytes += Number(delta.compressedBytes || 0);
       cursor = String(delta.toVersion);
-      if (chain.length > 100 || (fullBytes > 0 && totalBytes >= fullBytes * 0.6)) return fetchBundleEntry(entry);
+      if (chain.length > 100 || (fullBytes > 0 && totalBytes >= fullBytes * 0.6)) {
+        if (options.deltaOnly) throw new Error('增量数据包链不可用，请下载全量包。');
+        return fetchBundleEntry(entry, options);
+      }
     }
     let snapshot = null;
     for (const delta of chain) {
-      const patch = await fetchStaticJson(delta.url, delta.plainUrl, delta.sha256);
+      setDownloadProgress({ phase: 'delta-bundle', loadedBytes: 0, totalBytes: Number(delta.compressedBytes || 0) });
+      const patch = await fetchStaticJson(delta.url, delta.plainUrl, delta.sha256, {
+        totalBytes: delta.compressedBytes,
+        onProgress: options.onProgress,
+      });
       if (!patch || Number(patch.schemaVersion) !== 1 || String(patch.worldId) !== worldId || String(patch.fromVersion) !== String(delta.fromVersion) || String(patch.toVersion) !== String(delta.toVersion) || !Array.isArray(patch.added) || !Array.isArray(patch.updated) || !Array.isArray(patch.deleted)) throw new Error('增量数据包格式无效。');
       const baseItems = snapshot?.items || allPlays;
       if (Number(patch.baseRecordCount) !== baseItems.length) return fetchBundleEntry(entry);
@@ -562,6 +599,7 @@
     logout: () => request('/api/guest/logout', { method: 'POST' }).catch(() => undefined),
     plays: (fresh = false) => request(`/api/plays${fresh ? '?fresh=1' : ''}`),
     play: (id) => request(`/api/plays/${encodeURIComponent(id)}`),
+    continuations: (playId, order = 'asc') => request(`/api/continuations?playId=${encodeURIComponent(playId)}&order=${order === 'desc' ? 'desc' : 'asc'}`),
   };
 
   function html(tag, attrs = {}, children = []) {
@@ -599,6 +637,92 @@
 
   function clearDownloadProgress() {
     downloadProgress = { phase: 'idle', label: '', loadedBytes: 0, totalBytes: 0, determinate: false, percent: 0 };
+  }
+
+  async function runExperimentalDownload(mode) {
+    if (syncing) return;
+    syncing = true;
+    loading = true;
+    sessionGeneration += 1;
+    const generation = sessionGeneration;
+    const scope = cacheKey();
+    panel.dataset.loaded = '';
+    render();
+    try {
+      const bundle = await fetchBundleSnapshot(mode === 'delta' ? cacheVersion : '', {
+        deltaOnly: mode === 'delta',
+        onProgress: (loaded, total) => {
+          if (generation === sessionGeneration && scope === cacheKey()) setDownloadProgress({ loadedBytes: loaded, totalBytes: total });
+        },
+      });
+      if (generation !== sessionGeneration || scope !== cacheKey()) return;
+      allPlays = bundle.items;
+      cacheVersion = String(bundle.bundleVersion || '');
+      cacheScope = scope;
+      cacheBundleComplete = true;
+      const saved = await writeCache(allPlays, cacheVersion, true);
+      if (!saved) throw new Error('缓存保存失败，本次内容仅暂存于当前会话。');
+      clearPending(scope);
+      panel.dataset.loaded = '1';
+      panel.dataset.items = '1';
+      message(mode === 'delta' ? '增量数据包已下载并保存。' : '全量数据包已下载并保存。', 'info');
+      setDownloadProgress({ phase: 'complete', label: mode === 'delta' ? '增量数据包已下载并保存。' : '全量数据包已下载并保存。' });
+    } catch (error) {
+      message(error.message || '数据包下载失败。', 'error');
+    } finally {
+      loading = false;
+      syncing = false;
+      render();
+      clearDownloadProgress();
+    }
+  }
+
+  async function deleteLocalCache() {
+    if (!window.confirm('确定删除当前插件的本地缓存吗？')) return;
+    const scope = bundleScope();
+    sessionGeneration += 1;
+    clearContentCache(scope);
+    currentPlay = null;
+    detailLoading = false;
+    detailError = '';
+    panel.dataset.loaded = '';
+    panel.dataset.items = '';
+    message('本地缓存已删除。', 'info');
+    render();
+  }
+
+  function renderRandom() {
+    const candidates = visiblePlays();
+    panel.append(...[
+      html('div', { class: 'xjc-experimental-header' }, [
+        html('button', { class: 'xjc-icon-button xjc-back-button', type: 'button', 'data-action': 'close-random', 'aria-label': '返回', title: '返回' }, [html('span', { class: 'fa-solid fa-chevron-left', 'aria-hidden': 'true' })]),
+        html('h2', { text: '随机抽取小剧场' }),
+      ]),
+      html('div', { class: 'xjc-random-modes' }, [
+        html('button', { type: 'button', class: randomMode === 'repeatable' ? 'xjc-primary' : '', 'data-action': 'random-mode-repeatable', text: '完全随机' }),
+        html('button', { type: 'button', class: randomMode === 'unique' ? 'xjc-primary' : '', 'data-action': 'random-mode-unique', text: '不重复随机' }),
+      ]),
+      randomResult ? html('button', { class: 'xjc-card xjc-random-result', type: 'button', 'data-play-id': randomResult.id }, [html('strong', { text: randomResult.title || `未命名${DISPLAY_NAME}` }), html('span', { text: [randomResult.authorName, randomResult.category].filter(Boolean).join(' · ') })]) : null,
+      html('button', { class: 'xjc-primary', type: 'button', 'data-action': 'pick-random', disabled: !candidates.length, text: candidates.length ? '抽取一篇' : '暂无可抽取内容' }),
+      randomMode === 'unique' ? html('button', { type: 'button', 'data-action': 'clear-random-seen', text: '重新开始不重复随机' }) : null,
+    ].filter(Boolean));
+  }
+
+  function renderExperimental() {
+    panel.append(...[
+      html('div', { class: 'xjc-experimental-header' }, [
+        html('button', { class: 'xjc-icon-button xjc-back-button', type: 'button', 'data-action': 'close-experimental', 'aria-label': '返回', title: '返回' }, [html('span', { class: 'fa-solid fa-chevron-left', 'aria-hidden': 'true' })]),
+        html('h2', { text: '实验功能' }),
+      ]),
+      html('p', { class: 'xjc-muted', text: '手动管理静态数据包和当前插件的本地缓存。' }),
+      html('div', { class: 'xjc-experimental-actions' }, [
+        html('button', { type: 'button', class: 'xjc-primary', 'data-action': 'download-full', text: '下载新的全量包' }),
+        html('button', { type: 'button', 'data-action': 'download-delta', text: '下载增量包' }),
+        html('button', { type: 'button', class: 'xjc-danger-button', 'data-action': 'delete-cache', text: '删除当前插件的本地缓存' }),
+      ]),
+      loading ? progressNode() : null,
+      html('div', { class: 'xjc-message', role: 'status' }),
+    ].filter(Boolean));
   }
 
   function progressText() {
@@ -655,6 +779,13 @@
     document.body.append(root);
     panel.addEventListener('click', handlePanelClick);
     panel.addEventListener('change', handlePanelChange);
+    panel.addEventListener('input', handlePanelInput);
+    panel.addEventListener('keydown', (event) => {
+      if (event.target.matches?.('[data-form="search"] input') && (event.key === 'Enter' || event.key === 'NumpadEnter')) {
+        event.preventDefault();
+        event.target.closest('form')?.requestSubmit();
+      }
+    });
     const onOutsideClick = (event) => {
       if (panel.hidden) return;
       const path = event.composedPath?.() || [];
@@ -669,6 +800,7 @@
         detailLoading = false;
         detailError = '';
         render();
+        requestAnimationFrame(() => { if (panel) panel.scrollTop = Math.min(listScrollTop, Math.max(0, panel.scrollHeight - panel.clientHeight)); });
       } else {
         panelHistoryActive = false;
         closePanel(true);
@@ -683,11 +815,21 @@
   function render() {
     if (!panel) return;
     panel.replaceChildren();
+    if (experimentalOpen) {
+      renderExperimental();
+      return;
+    }
+    if (randomOpen) {
+      renderRandom();
+      return;
+    }
     const title = html('div', { class: 'xjc-header' }, [
       html('strong', { text: DISPLAY_NAME }),
       html('span', { class: 'xjc-world', text: world()?.name || '' }),
       username() ? html('span', { class: 'xjc-user', text: username(), title: username() }) : null,
       token() ? html('button', { class: 'xjc-icon-button', type: 'button', 'data-action': 'logout', 'aria-label': '切换账号', title: '切换账号' }, [html('span', { class: 'fa-solid fa-right-from-bracket', 'aria-hidden': 'true' })]) : null,
+      token() ? html('button', { class: 'xjc-icon-button xjc-experimental-button', type: 'button', 'data-action': 'open-experimental', 'aria-label': '实验功能', title: '实验功能' }, [html('span', { class: 'fa-solid fa-flask', 'aria-hidden': 'true' })]) : null,
+      token() ? html('button', { class: 'xjc-icon-button', type: 'button', 'data-action': 'open-random', 'aria-label': '随机抽取', title: '随机抽取' }, [html('span', { class: 'fa-solid fa-dice', 'aria-hidden': 'true' })]) : null,
       hasPendingUpdate() ? html('button', { class: 'xjc-update-badge', type: 'button', 'data-action': 'apply-updates', 'aria-label': pendingUpdateCount > 0 ? `有 ${pendingUpdateCount} 篇新小剧场，点击显示` : '有小剧场更新，点击显示', title: '点击显示更新' }, [html('span', { text: pendingLabel() })]) : null,
       html('button', { class: 'xjc-icon-button', type: 'button', 'data-action': 'close', 'aria-label': '关闭', title: '关闭' }, [html('span', { text: '×', 'aria-hidden': 'true' })]),
     ].filter(Boolean));
@@ -737,6 +879,7 @@
       const categoryOptions = [html('option', { value: '', text: '全部分类' }), ...categories().map((category) => html('option', { value: category, text: category }))];
       const toolbar = html('form', { class: 'xjc-toolbar', 'data-form': 'search' }, [
         html('input', { name: 'search', value: searchText, placeholder: '搜索标题、作者或分类', 'aria-label': '搜索小剧场' }),
+        searchText ? html('button', { class: 'xjc-search-clear', type: 'button', 'data-action': 'clear-search', 'aria-label': '清空搜索', title: '清空搜索', text: '×' }) : null,
         html('select', { name: 'category', value: categoryFilter, 'aria-label': '按分类筛选' }, categoryOptions),
         html('button', { class: 'xjc-icon-button xjc-search-button', type: 'submit', 'aria-label': '搜索', title: '搜索' }, [html('span', { class: 'fa-solid fa-magnifying-glass', 'aria-hidden': 'true' })]),
       ]);
@@ -767,7 +910,20 @@
     ]));
     panel.append(html('p', { class: 'xjc-meta', text: [play.authorName, play.category].filter(Boolean).join(' · ') }));
     if (play.summary) panel.append(html('p', { class: 'xjc-summary', text: play.summary }));
-    panel.append(html('pre', { class: 'xjc-content', text: play.content || play.contentPreview || '暂无正文' }));
+    const content = play.content || play.contentPreview || '';
+    panel.append(html('p', { class: 'xjc-meta', text: `字数：${content.length}` }));
+    panel.append(html('pre', { class: 'xjc-content', text: content || '暂无正文' }));
+    if (detailContinuations.length) {
+      panel.append(html('h3', { class: 'xjc-continuations-title', text: '续写' }));
+      detailContinuations.forEach((continuation) => {
+        const continuationContent = String(continuation.content || '');
+        const children = [];
+        if (continuation.summary) children.push(html('p', { class: 'xjc-summary', text: continuation.summary }));
+        if (continuation.nickname) children.push(html('p', { class: 'xjc-meta', text: `作者：${continuation.nickname}` }));
+        children.push(html('pre', { class: 'xjc-content xjc-continuation-content', text: continuationContent }));
+        panel.append(html('section', { class: 'xjc-continuation' }, children));
+      });
+    }
     panel.append(html('div', { class: 'xjc-actions' }, [
       html('button', { type: 'button', 'data-action': 'copy', text: '复制' }),
       html('button', { class: 'xjc-primary', type: 'button', 'data-action': 'fill', text: '填入' }),
@@ -910,19 +1066,28 @@
   }
 
   async function openPlay(id) {
+    listScrollTop = panel?.scrollTop || 0;
+    listSnapshotIds = visiblePlays().map((item) => String(item.id));
     const cached = allPlays.find((item) => String(item.id) === String(id));
     if (!detailHistoryActive) {
       history.pushState({ xjc: true, detail: true }, '', window.location.href);
       detailHistoryActive = true;
     }
     currentPlay = cached?.content ? cached : null;
+    detailContinuations = Array.isArray(cached?.continuations) ? cached.continuations : [];
     detailLoading = !currentPlay;
     detailError = '';
     render();
     try {
       if (!currentPlay) currentPlay = await api.play(id);
+      if (currentPlay && !Array.isArray(currentPlay.continuations)) {
+        const continuationData = await api.continuations(id, 'asc');
+        detailContinuations = Array.isArray(continuationData) ? continuationData : (continuationData?.items || continuationData?.continuations || []);
+      } else {
+        detailContinuations = currentPlay?.continuations || detailContinuations;
+      }
       if (currentPlay?.content) {
-        allPlays = allPlays.map((item) => String(item.id) === String(id) ? { ...item, ...currentPlay } : item);
+        allPlays = allPlays.map((item) => String(item.id) === String(id) ? { ...item, ...currentPlay, continuations: detailContinuations } : item);
         void writeCache(allPlays, cacheVersion, cacheBundleComplete);
       }
     } catch (error) {
@@ -989,9 +1154,37 @@
     try {
       if (action === 'close') closePanel();
       else if (action === 'apply-updates') await mergePendingPlays();
+      else if (action === 'clear-search') { searchText = ''; currentPage = 1; render(); }
+      else if (action === 'open-experimental') { experimentalOpen = true; randomOpen = false; render(); }
+      else if (action === 'open-random') { randomOpen = true; experimentalOpen = false; render(); }
+      else if (action === 'close-random') { randomOpen = false; render(); }
+      else if (action === 'random-mode-repeatable' || action === 'random-mode-unique') { randomMode = action.endsWith('unique') ? 'unique' : 'repeatable'; randomResult = null; render(); }
+      else if (action === 'pick-random') {
+        const candidates = visiblePlays();
+        if (candidates.length) {
+          let pool = candidates;
+          if (randomMode === 'unique') {
+            const seenKey = `${CACHE_PREFIX}random:${encodeURIComponent(bundleScope())}`;
+            let seen = [];
+            try { seen = JSON.parse(storage.getItem(seenKey) || '[]'); } catch { seen = []; }
+            pool = candidates.filter((item) => !seen.includes(String(item.id)));
+            if (!pool.length) { storage.removeItem(seenKey); pool = candidates; seen = []; }
+            const picked = pool[Math.floor(Math.random() * pool.length)];
+            seen.push(String(picked.id));
+            storage.setItem(seenKey, JSON.stringify(seen));
+            randomResult = picked;
+          } else randomResult = candidates[Math.floor(Math.random() * candidates.length)];
+          render();
+        }
+      }
+      else if (action === 'clear-random-seen') { storage.removeItem(`${CACHE_PREFIX}random:${encodeURIComponent(bundleScope())}`); randomResult = null; render(); }
+      else if (action === 'close-experimental') { experimentalOpen = false; render(); }
+      else if (action === 'download-full') await runExperimentalDownload('full');
+      else if (action === 'download-delta') await runExperimentalDownload('delta');
+      else if (action === 'delete-cache') await deleteLocalCache();
       else if (action === 'back') {
         if (detailHistoryActive) history.back();
-        else { currentPlay = null; detailLoading = false; detailError = ''; render(); }
+        else { currentPlay = null; detailLoading = false; detailError = ''; render(); requestAnimationFrame(() => { if (panel) panel.scrollTop = Math.min(listScrollTop, Math.max(0, panel.scrollHeight - panel.clientHeight)); }); }
       }
       else if (action === 'logout') { await api.logout(); clearSession(); currentPlay = null; detailLoading = false; detailError = ''; panel.dataset.loaded = ''; render(); }
       else if (action === 'previous-page' || action === 'next-page') {
@@ -1016,13 +1209,24 @@
         setSession(result);
         try { setSession(await api.me()); } catch { /* username is optional for cached content */ }
         panel.dataset.loaded = '';
+        allPlays = [];
+        cacheVersion = '';
+        cacheScope = '';
+        cacheBundleComplete = false;
         render();
-        loadPlays();
+        loadPlays(true);
       }).catch((error) => { message(error.message, 'error'); submit.disabled = false; });
     } else if (form.dataset.form === 'search') {
       searchText = String(new FormData(form).get('search') || '').trim();
       categoryFilter = String(new FormData(form).get('category') || '').trim();
       currentPage = 1;
+      render();
+    }
+  }
+
+  function handlePanelInput(event) {
+    if (event.target.matches?.('[data-form="search"] input')) {
+      searchText = event.target.value;
       render();
     }
   }
