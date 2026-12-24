@@ -67,6 +67,15 @@ test('initial synchronization reports bundle progress and fallback truthfully', 
   assert.match(source, /compressedBytes/);
 });
 
+test('initial or incomplete caches force a static bundle and never API fallback', () => {
+  const loading = section('async function loadPlays', 'async function syncPlays');
+  assert.match(loading, /hasCompleteContent\(cached\.items\)/);
+  assert.match(loading, /await syncPlays\(true, false\)/);
+  const sync = section('async function syncPlays', 'async function openPlay');
+  assert.match(sync, /完整数据包下载失败：/);
+  assert.doesNotMatch(sync, /api\.plays\(Boolean\(check\?\.fresh\)\)/);
+});
+
 test('panel and loading styles stay opaque and visible', () => {
   const css = fs.readFileSync(path.join(import.meta.dirname, '..', 'style.css'), 'utf8');
   assert.match(css, /\.xjc-panel[\s\S]*background: #242225 !important/);

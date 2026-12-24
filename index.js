@@ -772,7 +772,7 @@
       if (durable && (!cached || Number(durable.fetchedAt || 0) >= Number(cached.fetchedAt || 0))) cached = durable;
       else if (cached && !durable) void writeBundleDb({ ...cached, schemaVersion: CACHE_SCHEMA_VERSION, scope: cacheKey() }, cacheKey()).catch(() => undefined);
     } catch { /* localStorage cache remains the fallback */ }
-    if (!force && cached) {
+    if (!force && cached && hasCompleteContent(cached.items)) {
       allPlays = cached.items;
       cacheVersion = cached.version || '';
       cacheScope = cacheKey();
@@ -782,12 +782,19 @@
       render();
       void syncPlays(false, true);
       return;
+    }
+    if (cached && !hasCompleteContent(cached.items)) {
+      allPlays = [];
+      cacheVersion = cached.version || '';
+      cacheScope = cacheKey();
+      panel.dataset.loaded = '';
+      panel.dataset.items = '';
     }
     if (token() && !username()) {
       try { setSession(await api.me()); } catch { /* older sessions may not expose username */ }
       cached = readCache();
     }
-    if (!force && cached) {
+    if (!force && cached && hasCompleteContent(cached.items)) {
       allPlays = cached.items;
       cacheVersion = cached.version || '';
       cacheScope = cacheKey();
@@ -798,7 +805,7 @@
       void syncPlays(false, true);
       return;
     }
-    await syncPlays(force, false);
+    await syncPlays(true, false);
   }
 
   async function syncPlays(force = false, background = false) {
@@ -844,12 +851,8 @@
         nextVersion = String(bundle.bundleVersion || check?.version || cacheVersion || '');
       } catch (error) {
         bundleError = error;
-        setDownloadProgress({ phase: 'fallback', label: `完整数据包下载失败，正在使用接口回退…（${error.message}）` });
-        if (needsCompleteBundle) throw new Error(`完整数据包下载失败：${error.message}`);
-        const data = await api.plays(Boolean(check?.fresh));
-        nextPlays = normalizePlayList(data);
-        if (!hasCompleteContent(nextPlays)) throw new Error(`完整数据包下载失败，接口回退也未提供完整正文：${error.message}`);
-        nextVersion = String(check?.version || data?.version || cacheVersion || '');
+        setDownloadProgress({ phase: 'error', label: `完整数据包下载失败：${error.message}` });
+        throw error;
       }
       if (generation !== sessionGeneration || scope !== cacheKey()) return;
       if (generation !== sessionGeneration || scope !== cacheKey()) return;
