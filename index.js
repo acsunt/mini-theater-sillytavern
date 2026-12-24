@@ -327,6 +327,10 @@
     return Array.isArray(data) ? data : (data?.items || data?.plays || []);
   }
 
+  function hasCompleteContent(items) {
+    return Array.isArray(items) && items.every((play) => typeof play?.content === 'string');
+  }
+
   function visiblePlays() {
     const query = searchText.trim().toLowerCase();
     return allPlays.filter((play) => {
@@ -744,7 +748,8 @@
         fallbackMessage = '暂时无法检查更新，当前显示已缓存内容。';
         return;
       }
-      if (!force && check && !check.changed && cacheScope === scope) {
+      const needsCompleteBundle = !hasCompleteContent(allPlays);
+      if (!force && check && !check.changed && !needsCompleteBundle && cacheScope === scope) {
         clearPending();
         panel.dataset.loaded = '1';
         panel.dataset.items = '1';
