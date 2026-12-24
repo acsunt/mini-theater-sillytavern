@@ -46,6 +46,7 @@
   let cacheVersion = '';
   let cacheScope = '';
   let cacheBundleComplete = false;
+  let cacheWritePromise = Promise.resolve();
   let loading = false;
   let syncing = false;
   let sendBusy = false;
@@ -279,14 +280,18 @@
   function writeCache(items, version = cacheVersion, bundleComplete = cacheBundleComplete) {
     const scope = cacheKey();
     const payload = { schemaVersion: CACHE_SCHEMA_VERSION, scope, bundleComplete: Boolean(bundleComplete), version: String(version || ''), fetchedAt: Date.now(), items };
-    let saved = true;
-    try { storage.setItem(scope, JSON.stringify(payload)); } catch { saved = false; }
-    if (saved) {
-      cacheVersion = payload.version;
-      cacheScope = scope;
-    }
-    void writeBundleDb(payload, scope).catch(() => undefined);
-    return saved;
+    cacheWritePromise = cacheWritePromise.then(async () => {
+      let saved = true;
+      try { storage.setItem(scope, JSON.stringify(payload)); } catch { saved = false; }
+      if (saved) {
+        cacheVersion = payload.version;
+        cacheScope = scope;
+        cacheBundleComplete = payload.bundleComplete;
+      }
+      try { await writeBundleDb(payload, scope); } catch { saved = false; }
+      return saved;
+    });
+    return cacheWritePromise;
   }
 
   function writePending(items, version, count) {
@@ -382,11 +387,12 @@
     return next.some((play) => playSignature(currentById.get(String(play.id))) !== playSignature(play));
   }
 
-  function mergePendingPlays() {
+  async function mergePendingPlays() {
     if (!Array.isArray(pendingPlays)) return;
     const cachedById = new Map(allPlays.map((play) => [String(play.id), play]));
     const merged = pendingPlays.map((play) => ({ ...cachedById.get(String(play.id)), ...play }));
-    if (!writeCache(merged, pendingVersion || cacheVersion)) return;
+    const saved = await writeCache(merged, pendingVersion || cacheVersion, true);
+    if (!saved) return;
     allPlays = merged;
     clearPending();
     currentPage = 1;
@@ -460,6 +466,7 @@
     let offset = 0;
     chunks.forEach((chunk) => { bytes.set(chunk, offset); offset += chunk.byteLength; });
     options.onProgress?.(loaded, total);
+    setDownloadProgress({ phase: 'validating', label: '正在校验并解压数据包…' });
     if (expectedSha256 && window.crypto?.subtle) {
       const digest = await window.crypto.subtle.digest('SHA-256', bytes);
       const actual = [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, '0')).join('');
@@ -866,7 +873,8 @@
         cacheBundleComplete = true;
         allPlays = nextPlays;
         cacheVersion = nextVersion;
-        if (!writeCache(allPlays, cacheVersion, true)) message('缓存保存失败，本次内容仅暂存于当前会话。', 'error');
+        const saved = await writeCache(allPlays, cacheVersion, true);
+        if (!saved) message('缓存保存失败，本次内容仅暂存于当前会话。', 'error');
         if (bundleError) message('已使用接口回退，完整数据包未下载成功。', 'info');
         setDownloadProgress({ phase: bundleError ? 'fallback' : 'complete', label: bundleError ? '已使用接口回退，完整数据包未下载成功。' : '数据包已下载并保存。' });
       } else if (hasPlayChanges(allPlays, nextPlays)) {
@@ -879,7 +887,7 @@
       } else {
         cacheBundleComplete = false;
         if (String(nextVersion) !== String(cacheVersion)) {
-          writeCache(allPlays, nextVersion);
+          void writeCache(allPlays, nextVersion, false);
         }
         clearPending();
         panel.dataset.loaded = '1';
@@ -914,7 +922,7 @@
       if (!currentPlay) currentPlay = await api.play(id);
       if (currentPlay?.content) {
         allPlays = allPlays.map((item) => String(item.id) === String(id) ? { ...item, ...currentPlay } : item);
-        writeCache(allPlays, cacheVersion);
+        void writeCache(allPlays, cacheVersion, cacheBundleComplete);
       }
     } catch (error) {
       detailError = error.message || '详情加载失败';
@@ -979,7 +987,7 @@
     const action = button.dataset.action;
     try {
       if (action === 'close') closePanel();
-      else if (action === 'apply-updates') mergePendingPlays();
+      else if (action === 'apply-updates') await mergePendingPlays();
       else if (action === 'back') {
         if (detailHistoryActive) history.back();
         else { currentPlay = null; detailLoading = false; detailError = ''; render(); }

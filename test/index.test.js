@@ -42,9 +42,9 @@ test('zero-addition changes still expose a generic update badge', () => {
 
 test('clicking the badge is the only pending merge path', () => {
   const merge = section('function mergePendingPlays', 'function listSummary');
-  assert.match(merge, /writeCache\(merged, pendingVersion \|\| cacheVersion\)/);
+  assert.match(merge, /writeCache\(merged, pendingVersion \|\| cacheVersion, true\)/);
   assert.match(merge, /clearPending\(\)/);
-  assert.match(source, /action === 'apply-updates'\) mergePendingPlays\(\)/);
+  assert.match(source, /action === 'apply-updates'\) await mergePendingPlays\(\)/);
 });
 
 test('bundle storage validates schema, scope, metadata, and hashes', () => {
