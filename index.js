@@ -9,6 +9,9 @@
   const USER_KEY = 'xjc-chajian.guest-user';
   const CACHE_PREFIX = 'xjc-chajian.plays-cache.v1:';
   const PENDING_PREFIX = 'xjc-chajian.plays-pending.v1:';
+  const BUNDLE_DB = 'xjc-chajian';
+  const BUNDLE_DB_VERSION = 1;
+  const BUNDLE_STORE = 'content';
   const DEFAULT_API = 'https://mini-theater-review-loop.pages.dev';
   const DISPLAY_NAME = '不知名小剧场';
   const DEFAULT_SETTINGS = {
@@ -53,6 +56,53 @@
   const context = () => window.SillyTavern?.getContext?.() ?? {};
   const isTauriTavern = () => Boolean(window.__TAURITAVERN__ || window.__TAURI__ || window.__TAURI_INTERNALS__);
   const storage = window.localStorage;
+
+  function bundleScope() {
+    const w = world();
+    return `${String(settings.apiBaseUrl || DEFAULT_API).replace(/\/$/, '')}|${w?.id ?? w?.name ?? ''}|${username()}`;
+  }
+
+  function openBundleDb() {
+    if (!window.indexedDB) return Promise.reject(new Error('当前环境不支持本地数据库。'));
+    return new Promise((resolve, reject) => {
+      const request = window.indexedDB.open(BUNDLE_DB, BUNDLE_DB_VERSION);
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains(BUNDLE_STORE)) request.result.createObjectStore(BUNDLE_STORE, { keyPath: 'scope' });
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error('本地数据库打开失败。'));
+    });
+  }
+
+  async function readBundleDb() {
+    const db = await openBundleDb();
+    return new Promise((resolve, reject) => {
+      const request = db.transaction(BUNDLE_STORE, 'readonly').objectStore(BUNDLE_STORE).get(bundleScope());
+      request.onsuccess = () => { db.close(); resolve(request.result || null); };
+      request.onerror = () => { db.close(); reject(request.error || new Error('本地数据读取失败。')); };
+    });
+  }
+
+  async function writeBundleDb(record) {
+    const db = await openBundleDb();
+    return new Promise((resolve, reject) => {
+      const request = db.transaction(BUNDLE_STORE, 'readwrite').objectStore(BUNDLE_STORE).put({ ...record, scope: bundleScope() });
+      request.onsuccess = () => { db.close(); resolve(true); };
+      request.onerror = () => { db.close(); reject(request.error || new Error('本地数据保存失败。')); };
+    });
+  }
+
+  async function clearBundleDb() {
+    try {
+      const db = await openBundleDb();
+      await new Promise((resolve, reject) => {
+        const request = db.transaction(BUNDLE_STORE, 'readwrite').objectStore(BUNDLE_STORE).delete(bundleScope());
+        request.onsuccess = resolve;
+        request.onerror = () => reject(request.error);
+      });
+      db.close();
+    } catch { /* localStorage remains available as a fallback */ }
+  }
 
   function getSettings() {
     const ctx = context();
@@ -196,6 +246,7 @@
       cacheVersion = payload.version;
       cacheScope = cacheKey();
     }
+    void writeBundleDb({ version: payload.version, fetchedAt: payload.fetchedAt, items }).catch(() => undefined);
     return saved;
   }
 
@@ -318,6 +369,62 @@
     storage.removeItem(WORLD_KEY);
     storage.removeItem(USER_KEY);
     clearContentCache();
+  }
+
+  async function fetchStaticJson(path, fallbackPath = '') {
+    const mode = await chooseTransport();
+    const target = apiUrl(path);
+    const url = mode === 'proxy' ? proxyUrl(target) : target;
+    let response;
+    try { response = await fetchWithTimeout(url, { headers: { Accept: 'application/json, application/gzip' } }, 12000); } catch { throw connectionError(); }
+    if (!response.ok) throw new Error(`数据包请求失败（${response.status}）`);
+    if (!path.endsWith('.gz')) return response.json();
+    if (typeof DecompressionStream === 'undefined') {
+      if (!fallbackPath) throw new Error('当前环境不支持压缩数据包。');
+      return fetchStaticJson(fallbackPath);
+    }
+    const stream = response.body?.pipeThrough(new DecompressionStream('gzip'));
+    if (!stream) throw new Error('数据包解压失败。');
+    return JSON.parse(await new Response(stream).text());
+  }
+
+  async function fetchBundleEntry(entry) {
+    if (!entry?.url) throw new Error('数据包地址缺失。');
+    const bundle = await fetchStaticJson(entry.url, entry.plainUrl);
+    if (!bundle || Number(bundle.schemaVersion) !== 1 || String(bundle.worldId) !== String(world()?.id ?? world()?.name ?? '') || !Array.isArray(bundle.items)) throw new Error('数据包格式或世界不匹配。');
+    return bundle;
+  }
+
+  async function fetchBundleSnapshot(fromVersion = '') {
+    const manifest = await fetchStaticJson('/public-data/manifest.json');
+    const worldId = String(world()?.id ?? world()?.name ?? '');
+    const entry = manifest?.worlds?.[worldId];
+    if (!entry) throw new Error('当前世界没有可用数据包。');
+    if (!fromVersion || String(fromVersion) === String(entry.version)) return fetchBundleEntry(entry);
+
+    const fullBytes = Number(entry.compressedBytes || 0);
+    const chain = [];
+    let cursor = String(fromVersion);
+    let totalBytes = 0;
+    while (cursor !== String(entry.version)) {
+      const delta = Object.values(manifest.deltas || {}).find((item) => String(item.worldId) === worldId && String(item.fromVersion) === cursor);
+      if (!delta) return fetchBundleEntry(entry);
+      chain.push(delta);
+      totalBytes += Number(delta.compressedBytes || 0);
+      cursor = String(delta.toVersion);
+      if (chain.length > 100 || (fullBytes > 0 && totalBytes >= fullBytes * 0.6)) return fetchBundleEntry(entry);
+    }
+    let snapshot = null;
+    for (const delta of chain) {
+      const patch = await fetchStaticJson(delta.url);
+      if (!patch || !Array.isArray(patch.added) || !Array.isArray(patch.updated) || !Array.isArray(patch.deleted)) throw new Error('增量数据包格式无效。');
+      const byId = new Map((snapshot?.items || allPlays).map((play) => [String(play.id), play]));
+      patch.deleted.forEach((id) => byId.delete(String(id)));
+      [...patch.added, ...patch.updated].forEach((play) => byId.set(String(play.id), play));
+      snapshot = { schemaVersion: 1, bundleVersion: patch.toVersion, worldId: Number(worldId), items: [...byId.values()] };
+    }
+    if (!snapshot || snapshot.items.length !== Number(entry.recordCount)) return fetchBundleEntry(entry);
+    return snapshot;
   }
 
   async function request(path, options = {}) {
@@ -528,6 +635,12 @@
   async function loadPlays(force = false) {
     if (loading || syncing) return;
     let cached = readCache();
+    try {
+      const durable = await readBundleDb();
+      if (durable && (!cached || Number(durable.fetchedAt || 0) >= Number(cached.fetchedAt || 0))) {
+        cached = durable;
+      }
+    } catch { /* localStorage cache remains the fallback */ }
     if (!force && cached) {
       allPlays = cached.items;
       cacheVersion = cached.version || '';
@@ -582,9 +695,17 @@
         panel.dataset.items = '1';
         return;
       }
-      const data = await api.plays(Boolean(check?.fresh));
-      const nextPlays = normalizePlayList(data);
-      const nextVersion = String(check?.version || data?.version || cacheVersion || '');
+      let nextPlays;
+      let nextVersion;
+      try {
+        const bundle = await fetchBundleSnapshot(cacheVersion);
+        nextPlays = bundle.items;
+        nextVersion = String(bundle.bundleVersion || check?.version || cacheVersion || '');
+      } catch {
+        const data = await api.plays(Boolean(check?.fresh));
+        nextPlays = normalizePlayList(data);
+        nextVersion = String(check?.version || data?.version || cacheVersion || '');
+      }
       if (force || cacheScope !== cacheKey()) {
         allPlays = nextPlays;
         cacheVersion = nextVersion;
@@ -601,6 +722,9 @@
         panel.dataset.loaded = '1';
         panel.dataset.items = '1';
       } else {
+        if (String(nextVersion) !== String(cacheVersion)) {
+          writeCache(allPlays, nextVersion);
+        }
         clearPending();
         panel.dataset.loaded = '1';
         panel.dataset.items = '1';
