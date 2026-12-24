@@ -1,7 +1,12 @@
 (() => {
   'use strict';
 
+  const previousInstance = window.XJCChajian;
+  previousInstance?.dispose?.();
+  document.querySelectorAll('#xjc-chajian-root, #xjc-chajian-floating-ball, #xjc-chajian-settings').forEach((node) => node.remove());
+
   const MODULE = 'xjcChajian';
+  const INSTANCE_ID = `xjc-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const ROOT_ID = 'xjc-chajian-root';
   const BALL_ID = 'xjc-chajian-floating-ball';
   const TOKEN_KEY = 'xjc-chajian.guest-token';
@@ -42,6 +47,8 @@
   let detailError = '';
   let panelHistoryActive = false;
   let detailHistoryActive = false;
+  let childHistoryActive = false;
+  let historyTransitionPending = false;
   let currentPage = 1;
   let listScrollTop = 0;
   let listSnapshotIds = [];
@@ -423,7 +430,7 @@
   }
 
   function hasCompleteContent(items) {
-    return Array.isArray(items) && items.length > 0 && items.every((play) => typeof play?.content === 'string' && Array.isArray(play?.continuations) && play?.continuationsComplete !== false);
+    return Array.isArray(items) && items.length > 0 && items.every((play) => typeof play?.content === 'string');
   }
 
   function isCompleteBundleRecord(record) {
@@ -731,12 +738,13 @@
           if (generation === sessionGeneration && scope === cacheKey()) setDownloadProgress({ loadedBytes: loaded, totalBytes: total });
         },
       });
-      if (generation !== sessionGeneration || scope !== cacheKey()) return;
+      if (generation !== sessionGeneration || scope !== cacheKey() || disposed || !panel?.isConnected) return;
       allPlays = normalizePlayList(bundle.items);
       cacheVersion = String(bundle.bundleVersion || '');
       cacheScope = scope;
       cacheBundleComplete = true;
       const saved = await writeCache(allPlays, cacheVersion, true);
+      if (generation !== sessionGeneration || scope !== cacheKey() || disposed || !panel?.isConnected) return;
       if (saved === false) throw new Error('缓存保存失败，本次内容仅暂存于当前会话。');
       clearPending(scope);
       panel.dataset.loaded = '1';
@@ -749,6 +757,7 @@
       message(error.message || '数据包下载失败。', 'error');
     } finally {
       if (activeDownloadController === controller) activeDownloadController = null;
+      if (generation !== sessionGeneration || disposed || !panel?.isConnected) return;
       loading = false;
       syncing = false;
       render();
@@ -831,16 +840,31 @@
     node.dataset.kind = kind;
   }
 
+  function historyState(layer, extra = {}) {
+    return { xjc: true, owner: INSTANCE_ID, layer, ...extra };
+  }
+
+  function isOwnHistoryState(state) {
+    return Boolean(state?.xjc && state.owner === INSTANCE_ID);
+  }
+
+  function pushViewHistory(layer, extra = {}) {
+    history.pushState(historyState(layer, extra), '', window.location.href);
+  }
+
   function openPanel() {
-    if (!panel) createPanel();
+    if (disposed) disposed = false;
+    if (!panel || !panel.isConnected) createPanel();
     panel.hidden = false;
     if (floatingBall) floatingBall.hidden = true;
     if (!panelHistoryActive) {
-      history.pushState({ xjc: true }, '', window.location.href);
+      pushViewHistory('panel');
       panelHistoryActive = true;
+      childHistoryActive = false;
+      detailHistoryActive = false;
     }
     render();
-    if (token()) loadPlays();
+    if (token()) void loadPlays();
   }
 
   function resetDetailState() {
@@ -853,22 +877,51 @@
     detailParentView = 'browser';
   }
 
+  function restoreParentView() {
+    currentPlay = null;
+    detailLoading = false;
+    detailError = '';
+    detailRequestGeneration += 1;
+    experimentalOpen = detailParentView === 'experimental';
+    randomOpen = detailParentView === 'random';
+    render();
+    requestAnimationFrame(() => {
+      const list = panel?.querySelector('[data-list]');
+      if (list) list.scrollTop = Math.min(listScrollTop, Math.max(0, list.scrollHeight - list.clientHeight));
+    });
+  }
+
   function closePanel(fromPopState = false) {
+    const depth = Number(detailHistoryActive) + Number(childHistoryActive) + Number(panelHistoryActive);
+    sessionGeneration += 1;
     resetDetailState();
     experimentalOpen = false;
     randomOpen = false;
     randomResult = null;
+    childHistoryActive = false;
+    panelHistoryActive = false;
     if (panel) panel.hidden = true;
     if (floatingBall && settings.floatingBallEnabled) floatingBall.hidden = false;
-    if (!fromPopState && panelHistoryActive) {
-      panelHistoryActive = false;
-      history.back();
+    if (!fromPopState && depth > 0) {
+      historyTransitionPending = true;
+      history.go(-depth);
     }
+  }
+
+  function openChildView(view) {
+    experimentalOpen = view === 'experimental';
+    randomOpen = view === 'random';
+    randomResult = view === 'random' ? randomResult : null;
+    if (!childHistoryActive) {
+      pushViewHistory(view);
+      childHistoryActive = true;
+    }
+    render();
   }
 
   function createPanel() {
     root = html('div', { id: ROOT_ID, class: 'xjc-root' });
-    panel = html('section', { class: 'xjc-panel', role: 'dialog', 'aria-label': DISPLAY_NAME, hidden: '' });
+    panel = html('section', { class: 'xjc-panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': DISPLAY_NAME, hidden: '' });
     root.append(panel);
     document.body.append(root);
     panel.addEventListener('click', handlePanelClick);
@@ -886,20 +939,28 @@
       if (path.includes(panel) || path.includes(floatingBall) || path.includes(wandEntry)) return;
       closePanel();
     };
-    const onPopState = () => {
+    const onPopState = (event) => {
+      if (historyTransitionPending) {
+        historyTransitionPending = false;
+        return;
+      }
       if (!panelHistoryActive) return;
+      const state = event.state;
+      if (!isOwnHistoryState(state)) {
+        panelHistoryActive = false;
+        closePanel(true);
+        return;
+      }
       if (detailHistoryActive) {
         detailHistoryActive = false;
-        currentPlay = null;
-        detailLoading = false;
-        detailError = '';
-        if (detailParentView === 'random') randomOpen = true;
-        else if (detailParentView === 'experimental') experimentalOpen = true;
+        childHistoryActive = state.layer === 'random' || state.layer === 'experimental';
+        restoreParentView();
+      } else if (childHistoryActive) {
+        childHistoryActive = false;
+        experimentalOpen = false;
+        randomOpen = false;
+        randomResult = null;
         render();
-        requestAnimationFrame(() => {
-          const list = panel?.querySelector('[data-list]');
-          if (list) list.scrollTop = Math.min(listScrollTop, Math.max(0, list.scrollHeight - list.clientHeight));
-        });
       } else {
         panelHistoryActive = false;
         closePanel(true);
@@ -930,7 +991,7 @@
       token() ? html('button', { class: 'xjc-icon-button xjc-experimental-button', type: 'button', 'data-action': 'open-experimental', 'aria-label': '实验功能', title: '实验功能' }, [html('span', { class: 'fa-solid fa-flask', 'aria-hidden': 'true' })]) : null,
       token() ? html('button', { class: 'xjc-icon-button', type: 'button', 'data-action': 'open-random', 'aria-label': '随机抽取', title: '随机抽取' }, [html('span', { class: 'fa-solid fa-dice', 'aria-hidden': 'true' })]) : null,
       hasPendingUpdate() ? html('button', { class: 'xjc-update-badge', type: 'button', 'data-action': 'apply-updates', 'aria-label': pendingUpdateCount > 0 ? `有 ${pendingUpdateCount} 篇新小剧场，点击显示` : '有小剧场更新，点击显示', title: '点击显示更新' }, [html('span', { text: pendingLabel() })]) : null,
-      html('button', { class: 'xjc-icon-button', type: 'button', 'data-action': 'close', 'aria-label': '关闭', title: '关闭' }, [html('span', { text: '×', 'aria-hidden': 'true' })]),
+      html('button', { class: 'xjc-icon-button xjc-close-button', type: 'button', 'data-action': 'close', 'aria-label': '关闭', title: '关闭' }, [html('span', { text: '×', 'aria-hidden': 'true' })]),
     ].filter(Boolean));
     panel.append(title);
     if (!token()) renderLogin(); else renderBrowser();
@@ -1038,11 +1099,16 @@
         html('button', { type: 'button', 'data-action': 'next-detail', disabled: nextDisabled, 'aria-label': '下一条', title: '下一条' }, [html('span', { class: 'fa-solid fa-chevron-right', 'aria-hidden': 'true' })]),
       ]),
       html('button', { class: 'xjc-primary xjc-send-button', type: 'button', 'data-action': 'send', text: '发送' }),
-    ]), html('div', { class: 'xjc-message', role: 'status' }));
+    ]),
+    detailError && content ? html('div', { class: 'xjc-message', role: 'status', 'data-kind': 'info', text: detailError }) : null,
+    html('div', { class: 'xjc-message', role: 'status' }));
   }
 
   async function loadPlays(force = false) {
-    if (loading || syncing) return;
+    if (loading || syncing || disposed || !panel?.isConnected) return;
+    const generation = sessionGeneration;
+    const scope = cacheKey();
+    const stillCurrent = () => !disposed && generation === sessionGeneration && scope === cacheKey() && panel?.isConnected;
     let cached = readCache();
     let durable = null;
     try {
@@ -1051,12 +1117,14 @@
       if (durable && (!cached || Number(durable.fetchedAt || 0) >= Number(cached.fetchedAt || 0))) cached = durable;
       else if (cached && !durable) void writeBundleDb({ ...cached, schemaVersion: CACHE_SCHEMA_VERSION, scope: cacheKey() }, cacheKey()).catch(() => undefined);
     } catch { /* localStorage cache remains the fallback */ }
+    if (!stillCurrent()) return;
     if (!force && cached && isCompleteBundleRecord(cached)) {
       allPlays = cached.items;
       cacheBundleComplete = true;
       cacheVersion = cached.version || '';
       cacheScope = cacheKey();
       await restorePending();
+      if (!stillCurrent()) return;
       panel.dataset.loaded = '1';
       panel.dataset.items = '1';
       render();
@@ -1072,6 +1140,7 @@
     }
     if (token() && !username()) {
       try { setSession(await api.me()); } catch { /* older sessions may not expose username */ }
+      if (!stillCurrent()) return;
       cached = readCache();
     }
     if (!force && cached && isCompleteBundleRecord(cached)) {
@@ -1080,6 +1149,7 @@
       cacheVersion = cached.version || '';
       cacheScope = cacheKey();
       await restorePending();
+      if (!stillCurrent()) return;
       panel.dataset.loaded = '1';
       panel.dataset.items = '1';
       render();
@@ -1105,7 +1175,7 @@
       let check = null;
       const needsCompleteBundle = !cacheBundleComplete || !hasCompleteContent(allPlays);
       try { check = await api.check(cacheVersion); } catch { /* bundle download can still repair an incomplete cache */ }
-      if (generation !== sessionGeneration || scope !== cacheKey()) return;
+      if (generation !== sessionGeneration || scope !== cacheKey() || disposed || !panel?.isConnected) return;
       if (!force && !check && !needsCompleteBundle && cacheScope === scope) {
         panel.dataset.loaded = '1';
         panel.dataset.items = '1';
@@ -1135,12 +1205,13 @@
         setDownloadProgress({ phase: 'error', label: `完整数据包下载失败：${error.message}` });
         throw error;
       }
-      if (generation !== sessionGeneration || scope !== cacheKey()) return;
+      if (generation !== sessionGeneration || scope !== cacheKey() || disposed || !panel?.isConnected) return;
       if (force || cacheScope !== scope) {
         cacheBundleComplete = true;
         allPlays = nextPlays;
         cacheVersion = nextVersion;
         const saved = await writeCache(allPlays, cacheVersion, true);
+        if (generation !== sessionGeneration || scope !== cacheKey() || disposed || !panel?.isConnected) return;
         if (!saved) message('缓存保存失败，本次内容仅暂存于当前会话。', 'error');
         if (bundleError) message('已使用接口回退，完整数据包未下载成功。', 'info');
         setDownloadProgress({ phase: bundleError ? 'fallback' : 'complete', label: bundleError ? '已使用接口回退，完整数据包未下载成功。' : '数据包已下载并保存。' });
@@ -1152,9 +1223,9 @@
         panel.dataset.loaded = '1';
         panel.dataset.items = '1';
       } else {
-        cacheBundleComplete = false;
+        cacheBundleComplete = true;
         if (String(nextVersion) !== String(cacheVersion)) {
-          void writeCache(allPlays, nextVersion, false);
+          void writeCache(allPlays, nextVersion, true);
         }
         clearPending();
         panel.dataset.loaded = '1';
@@ -1185,7 +1256,7 @@
     listSnapshotIds = visiblePlays().map((item) => String(item.id));
     const cached = allPlays.find((item) => String(item.id) === String(id));
     if (pushHistory && !detailHistoryActive) {
-      history.pushState({ xjc: true, detail: true, parentView }, '', window.location.href);
+      pushViewHistory('detail', { parentView });
       detailHistoryActive = true;
     }
     currentPlay = cached?.content ? cached : null;
@@ -1195,7 +1266,7 @@
     render();
     try {
       if (!currentPlay) currentPlay = normalizePlay(await api.play(id));
-      if (requestGeneration !== detailRequestGeneration || String(currentPlay?.id) !== String(id)) return;
+      if (requestGeneration !== detailRequestGeneration || disposed || !panel?.isConnected || String(currentPlay?.id) !== String(id)) return;
       if (!Array.isArray(currentPlay.continuations) || currentPlay.continuationsComplete === false) {
         try {
           const continuationData = await api.continuations(id, 'asc');
@@ -1214,7 +1285,7 @@
     } catch (error) {
       if (requestGeneration === detailRequestGeneration) detailError = error.message || '详情加载失败';
     } finally {
-      if (requestGeneration !== detailRequestGeneration) return;
+      if (requestGeneration !== detailRequestGeneration || disposed || !panel?.isConnected) return;
       detailLoading = false;
       render();
     }
@@ -1277,9 +1348,17 @@
       if (action === 'close') closePanel();
       else if (action === 'apply-updates') await mergePendingPlays();
       else if (action === 'clear-search') { searchDraft = ''; searchText = ''; currentPage = 1; render(); }
-      else if (action === 'open-experimental') { experimentalOpen = true; randomOpen = false; render(); }
-      else if (action === 'open-random') { randomOpen = true; experimentalOpen = false; render(); }
-      else if (action === 'close-random') { randomOpen = false; randomResult = null; render(); }
+      else if (action === 'open-experimental') openChildView('experimental');
+      else if (action === 'open-random') openChildView('random');
+      else if (action === 'close-random' || action === 'close-experimental') {
+        if (childHistoryActive) history.back();
+        else {
+          randomOpen = false;
+          experimentalOpen = false;
+          randomResult = null;
+          render();
+        }
+      }
       else if (action === 'random-mode-repeatable' || action === 'random-mode-unique') { randomMode = action.endsWith('unique') ? 'unique' : 'repeatable'; randomResult = null; render(); }
       else if (action === 'pick-random') {
         const candidates = visiblePlays();
@@ -1314,16 +1393,8 @@
       }
       else if (action === 'back') {
         if (detailHistoryActive) history.back();
-        else {
-          currentPlay = null;
-          detailLoading = false;
-          detailError = '';
-          render();
-          requestAnimationFrame(() => {
-            const list = panel?.querySelector('[data-list]');
-            if (list) list.scrollTop = Math.min(listScrollTop, Math.max(0, list.scrollHeight - list.clientHeight));
-          });
-        }
+        else if (childHistoryActive) history.back();
+        else restoreParentView();
       }
       else if (action === 'logout') { await api.logout(); clearSession(); currentPlay = null; detailLoading = false; detailError = ''; panel.dataset.loaded = ''; render(); }
       else if (action === 'previous-page' || action === 'next-page') {
@@ -1334,6 +1405,8 @@
         if (randomOpen && randomResult) {
           const result = randomResult;
           randomResult = null;
+          randomOpen = false;
+          experimentalOpen = false;
           await openPlay(button.dataset.playId, { parentView: 'random' });
           randomResult = result;
         } else await openPlay(button.dataset.playId);
@@ -1504,7 +1577,10 @@
   }
 
   function createBall() {
-    if (floatingBall) return;
+    if (floatingBall?.isConnected) return;
+    floatingBall = document.querySelector(`#${BALL_ID}`) || null;
+    if (floatingBall?.isConnected) return;
+    floatingBall?.remove();
     floatingBall = html('button', { id: BALL_ID, class: 'xjc-floating-ball', type: 'button', 'aria-label': `打开${DISPLAY_NAME}`, title: DISPLAY_NAME });
     floatingBall.innerHTML = '<svg viewBox="0 0 48 48" aria-hidden="true"><g transform="translate(0 3)"><path d="M24 5 28.8 16.2 41 17.3 31.8 25.3 34.6 37.2 24 31 13.4 37.2 16.2 25.3 7 17.3 19.2 16.2Z"/><path d="M18 21h12M18 26h8"/></g></svg>';
     floatingBall.style.right = `${Math.max(8, Number(settings.floatingBallPosition.right) || 20)}px`;
@@ -1549,11 +1625,14 @@
     const end = () => {
       if (!dragging) return;
       dragging = false;
+      if (!floatingBall?.isConnected) return;
       floatingBall.classList.remove('is-dragging');
       if (moved) {
         saveSettings();
         floatingBall.dataset.suppressClick = '1';
-        window.setTimeout(() => delete floatingBall.dataset.suppressClick, 0);
+        window.setTimeout(() => {
+          if (floatingBall?.isConnected) delete floatingBall.dataset.suppressClick;
+        }, 0);
       }
     };
     const click = (event) => { if (floatingBall.dataset.suppressClick) { event.stopImmediatePropagation(); } };
@@ -1567,9 +1646,9 @@
   function removeBall() { floatingBall?.remove(); floatingBall = null; }
 
   function init() {
-    if (disposed) return;
+    if (disposed) disposed = false;
     if (root || panel || floatingBall || document.querySelector('#xjc-chajian-settings')) {
-      window.XJCChajian?.dispose?.();
+      dispose();
       disposed = false;
     }
     getSettings();
@@ -1585,6 +1664,35 @@
     listeners.push(() => window.removeEventListener('theme-updated', onTheme));
   }
 
-  window.XJCChajian = { init, dispose: () => { disposed = true; sessionGeneration += 1; detailRequestGeneration += 1; abortDownload(); unregisterWand(); removeBall(); listeners.splice(0).forEach((off) => off()); root?.remove(); root = null; panel = null; document.querySelector('#xjc-chajian-settings')?.remove(); experimentalOpen = false; randomOpen = false; randomResult = null; currentPlay = null; detailContinuations = []; panelHistoryActive = false; detailHistoryActive = false; detailParentView = 'browser'; } };
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true }); else init();
+  function dispose() {
+    disposed = true;
+    sessionGeneration += 1;
+    detailRequestGeneration += 1;
+    abortDownload();
+    unregisterWand();
+    removeBall();
+    listeners.splice(0).forEach((off) => off());
+    root?.remove();
+    root = null;
+    panel = null;
+    document.querySelectorAll('#xjc-chajian-settings').forEach((node) => node.remove());
+    experimentalOpen = false;
+    randomOpen = false;
+    randomResult = null;
+    currentPlay = null;
+    detailContinuations = [];
+    panelHistoryActive = false;
+    detailHistoryActive = false;
+    childHistoryActive = false;
+    historyTransitionPending = false;
+    detailParentView = 'browser';
+  }
+
+  window.XJCChajian = { init, dispose };
+
+  const onReady = () => { if (!disposed) init(); };
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', onReady, { once: true });
+    listeners.push(() => document.removeEventListener('DOMContentLoaded', onReady));
+  } else init();
 })();

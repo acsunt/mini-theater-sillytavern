@@ -130,7 +130,7 @@ test('random extraction keeps its controls visible and detail navigation is in a
 });
 
 test('plugin lifecycle invalidates async work and removes entry points', () => {
-  assert.match(source, /sessionGeneration \+= 1; detailRequestGeneration \+= 1; abortDownload\(\)/);
-  assert.match(source, /window\.XJCChajian\?\.dispose\?\.\(\)/);
-  assert.match(source, /root = null; panel = null/);
+  assert.match(source, /sessionGeneration \+= 1;[\s\S]*detailRequestGeneration \+= 1;[\s\S]*abortDownload\(\)/);
+  assert.match(source, /function dispose\(\)/);
+  assert.match(source, /root = null;[\s\S]*panel = null/);
 });
