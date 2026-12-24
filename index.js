@@ -587,13 +587,14 @@
   }
 
   function setDownloadProgress(patch = {}) {
+    const previous = downloadProgress;
     downloadProgress = { ...downloadProgress, ...patch };
     const total = Number(downloadProgress.totalBytes || 0);
     const loaded = Math.max(0, Number(downloadProgress.loadedBytes || 0));
     downloadProgress.loadedBytes = loaded;
     downloadProgress.determinate = total > 0;
     downloadProgress.percent = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
-    render();
+    if (previous.phase !== downloadProgress.phase || previous.percent !== downloadProgress.percent || previous.label !== downloadProgress.label) render();
   }
 
   function clearDownloadProgress() {
