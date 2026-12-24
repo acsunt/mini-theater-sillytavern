@@ -107,3 +107,30 @@ test('panel and loading styles stay opaque and visible', () => {
   assert.match(css, /\.xjc-loading/);
   assert.match(css, /@keyframes xjc-spin/);
 });
+
+test('null children and play continuations are normalized before rendering', () => {
+  assert.match(source, /child != null && child !== false/);
+  assert.match(source, /function normalizePlay\(value\)/);
+  assert.match(source, /function normalizeContinuation\(value\)/);
+  assert.match(source, /continuationsComplete/);
+  assert.match(source, /items\.map\(normalizePlay\)/);
+  assert.match(source, /正文来自缓存，续写暂不可用/);
+});
+
+test('random extraction keeps its controls visible and detail navigation is in actions', () => {
+  const random = section('else if \(action === \'pick-random\'\)', 'else if \(action === \'clear-random-seen\'\)');
+  assert.match(random, /randomResult =/);
+  assert.doesNotMatch(random, /randomOpen = false/);
+  const detail = section('function renderDetail', 'async function loadPlays');
+  assert.match(detail, /xjc-actions/);
+  assert.match(detail, /previous-detail/);
+  assert.match(detail, /next-detail/);
+  const css = fs.readFileSync(path.join(import.meta.dirname, '..', 'style.css'), 'utf8');
+  assert.match(css, /\.xjc-actions \.xjc-detail-nav/);
+});
+
+test('plugin lifecycle invalidates async work and removes entry points', () => {
+  assert.match(source, /sessionGeneration \+= 1; detailRequestGeneration \+= 1; abortDownload\(\)/);
+  assert.match(source, /window\.XJCChajian\?\.dispose\?\.\(\)/);
+  assert.match(source, /root = null; panel = null/);
+});
