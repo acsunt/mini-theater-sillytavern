@@ -45,6 +45,7 @@
   let pendingUpdateCount = 0;
   let cacheVersion = '';
   let cacheScope = '';
+  let cacheBundleComplete = false;
   let loading = false;
   let syncing = false;
   let sendBusy = false;
@@ -275,9 +276,9 @@
     }
   }
 
-  function writeCache(items, version = cacheVersion) {
+  function writeCache(items, version = cacheVersion, bundleComplete = cacheBundleComplete) {
     const scope = cacheKey();
-    const payload = { schemaVersion: CACHE_SCHEMA_VERSION, scope, version: String(version || ''), fetchedAt: Date.now(), items };
+    const payload = { schemaVersion: CACHE_SCHEMA_VERSION, scope, bundleComplete: Boolean(bundleComplete), version: String(version || ''), fetchedAt: Date.now(), items };
     let saved = true;
     try { storage.setItem(scope, JSON.stringify(payload)); } catch { saved = false; }
     if (saved) {
@@ -336,7 +337,11 @@
   }
 
   function hasCompleteContent(items) {
-    return Array.isArray(items) && items.every((play) => typeof play?.content === 'string');
+    return Array.isArray(items) && items.length > 0 && items.every((play) => typeof play?.content === 'string');
+  }
+
+  function isCompleteBundleRecord(record) {
+    return Boolean(record?.bundleComplete === true && hasCompleteContent(record.items));
   }
 
   function visiblePlays() {
@@ -772,8 +777,9 @@
       if (durable && (!cached || Number(durable.fetchedAt || 0) >= Number(cached.fetchedAt || 0))) cached = durable;
       else if (cached && !durable) void writeBundleDb({ ...cached, schemaVersion: CACHE_SCHEMA_VERSION, scope: cacheKey() }, cacheKey()).catch(() => undefined);
     } catch { /* localStorage cache remains the fallback */ }
-    if (!force && cached && hasCompleteContent(cached.items)) {
+    if (!force && cached && isCompleteBundleRecord(cached)) {
       allPlays = cached.items;
+      cacheBundleComplete = true;
       cacheVersion = cached.version || '';
       cacheScope = cacheKey();
       await restorePending();
@@ -783,7 +789,7 @@
       void syncPlays(false, true);
       return;
     }
-    if (cached && !hasCompleteContent(cached.items)) {
+    if (cached && !isCompleteBundleRecord(cached)) {
       allPlays = [];
       cacheVersion = cached.version || '';
       cacheScope = cacheKey();
@@ -794,8 +800,9 @@
       try { setSession(await api.me()); } catch { /* older sessions may not expose username */ }
       cached = readCache();
     }
-    if (!force && cached && hasCompleteContent(cached.items)) {
+    if (!force && cached && isCompleteBundleRecord(cached)) {
       allPlays = cached.items;
+      cacheBundleComplete = true;
       cacheVersion = cached.version || '';
       cacheScope = cacheKey();
       await restorePending();
@@ -822,7 +829,7 @@
     }
     try {
       let check = null;
-      const needsCompleteBundle = !hasCompleteContent(allPlays);
+      const needsCompleteBundle = !cacheBundleComplete || !hasCompleteContent(allPlays);
       try { check = await api.check(cacheVersion); } catch { /* bundle download can still repair an incomplete cache */ }
       if (generation !== sessionGeneration || scope !== cacheKey()) return;
       if (!force && !check && !needsCompleteBundle && cacheScope === scope) {
@@ -855,11 +862,11 @@
         throw error;
       }
       if (generation !== sessionGeneration || scope !== cacheKey()) return;
-      if (generation !== sessionGeneration || scope !== cacheKey()) return;
       if (force || cacheScope !== scope) {
+        cacheBundleComplete = true;
         allPlays = nextPlays;
         cacheVersion = nextVersion;
-        if (!writeCache(allPlays, cacheVersion)) message('缓存保存失败，本次内容仅暂存于当前会话。', 'error');
+        if (!writeCache(allPlays, cacheVersion, true)) message('缓存保存失败，本次内容仅暂存于当前会话。', 'error');
         if (bundleError) message('已使用接口回退，完整数据包未下载成功。', 'info');
         setDownloadProgress({ phase: bundleError ? 'fallback' : 'complete', label: bundleError ? '已使用接口回退，完整数据包未下载成功。' : '数据包已下载并保存。' });
       } else if (hasPlayChanges(allPlays, nextPlays)) {
@@ -870,6 +877,7 @@
         panel.dataset.loaded = '1';
         panel.dataset.items = '1';
       } else {
+        cacheBundleComplete = false;
         if (String(nextVersion) !== String(cacheVersion)) {
           writeCache(allPlays, nextVersion);
         }

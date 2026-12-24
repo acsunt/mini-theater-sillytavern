@@ -69,7 +69,7 @@ test('initial synchronization reports bundle progress and fallback truthfully', 
 
 test('initial or incomplete caches force a static bundle and never API fallback', () => {
   const loading = section('async function loadPlays', 'async function syncPlays');
-  assert.match(loading, /hasCompleteContent\(cached\.items\)/);
+  assert.match(loading, /isCompleteBundleRecord\(cached\)/);
   assert.match(loading, /await syncPlays\(true, false\)/);
   const sync = section('async function syncPlays', 'async function openPlay');
   assert.match(sync, /完整数据包下载失败：/);
