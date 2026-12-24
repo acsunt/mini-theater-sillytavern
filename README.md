@@ -61,4 +61,4 @@ https://mini-theater-review-loop.pages.dev
 npm run check
 ```
 
-本目录是独立插件项目，不引用、不修改 `D:/vs/baocode/xiaojuchang` 网站项目。
+这是一个独立的 SillyTavern 插件项目，不依赖或修改网站后台项目。
