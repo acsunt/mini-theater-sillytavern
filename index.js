@@ -10,8 +10,10 @@
   const CACHE_PREFIX = 'xjc-chajian.plays-cache.v1:';
   const PENDING_PREFIX = 'xjc-chajian.plays-pending.v1:';
   const BUNDLE_DB = 'xjc-chajian';
-  const BUNDLE_DB_VERSION = 1;
+  const BUNDLE_DB_VERSION = 2;
   const BUNDLE_STORE = 'content';
+  const BUNDLE_PENDING_STORE = 'pending';
+  const CACHE_SCHEMA_VERSION = 1;
   const DEFAULT_API = 'https://mini-theater-review-loop.pages.dev';
   const DISPLAY_NAME = '不知名小剧场';
   const DEFAULT_SETTINGS = {
@@ -47,6 +49,7 @@
   let syncing = false;
   let sendBusy = false;
   let disposed = false;
+  let sessionGeneration = 0;
   let transportMode = 'unknown';
   let transportBaseUrl = '';
   let transportPromise;
@@ -68,39 +71,60 @@
       const request = window.indexedDB.open(BUNDLE_DB, BUNDLE_DB_VERSION);
       request.onupgradeneeded = () => {
         if (!request.result.objectStoreNames.contains(BUNDLE_STORE)) request.result.createObjectStore(BUNDLE_STORE, { keyPath: 'scope' });
+        if (!request.result.objectStoreNames.contains(BUNDLE_PENDING_STORE)) request.result.createObjectStore(BUNDLE_PENDING_STORE, { keyPath: 'scope' });
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error || new Error('本地数据库打开失败。'));
     });
   }
 
-  async function readBundleDb() {
+  async function readBundleStore(storeName, scope = bundleScope()) {
     const db = await openBundleDb();
     return new Promise((resolve, reject) => {
-      const request = db.transaction(BUNDLE_STORE, 'readonly').objectStore(BUNDLE_STORE).get(bundleScope());
+      const request = db.transaction(storeName, 'readonly').objectStore(storeName).get(scope);
       request.onsuccess = () => { db.close(); resolve(request.result || null); };
       request.onerror = () => { db.close(); reject(request.error || new Error('本地数据读取失败。')); };
     });
   }
 
-  async function writeBundleDb(record) {
+  async function writeBundleStore(storeName, record, scope = bundleScope()) {
     const db = await openBundleDb();
     return new Promise((resolve, reject) => {
-      const request = db.transaction(BUNDLE_STORE, 'readwrite').objectStore(BUNDLE_STORE).put({ ...record, scope: bundleScope() });
+      const request = db.transaction(storeName, 'readwrite').objectStore(storeName).put({ ...record, scope });
       request.onsuccess = () => { db.close(); resolve(true); };
       request.onerror = () => { db.close(); reject(request.error || new Error('本地数据保存失败。')); };
     });
   }
 
-  async function clearBundleDb() {
+  function readBundleDb(scope) {
+    return readBundleStore(BUNDLE_STORE, scope);
+  }
+
+  function writeBundleDb(record, scope) {
+    return writeBundleStore(BUNDLE_STORE, record, scope);
+  }
+
+  function readPendingDb(scope) {
+    return readBundleStore(BUNDLE_PENDING_STORE, scope);
+  }
+
+  function writePendingDb(record, scope) {
+    return writeBundleStore(BUNDLE_PENDING_STORE, record, scope);
+  }
+
+  async function deleteBundleStore(storeName, scope = bundleScope()) {
+    const db = await openBundleDb();
+    return new Promise((resolve, reject) => {
+      const request = db.transaction(storeName, 'readwrite').objectStore(storeName).delete(scope);
+      request.onsuccess = () => { db.close(); resolve(true); };
+      request.onerror = () => { db.close(); reject(request.error || new Error('本地数据清理失败。')); };
+    });
+  }
+
+  async function clearBundleDb(scope = bundleScope()) {
     try {
-      const db = await openBundleDb();
-      await new Promise((resolve, reject) => {
-        const request = db.transaction(BUNDLE_STORE, 'readwrite').objectStore(BUNDLE_STORE).delete(bundleScope());
-        request.onsuccess = resolve;
-        request.onerror = () => reject(request.error);
-      });
-      db.close();
+      await deleteBundleStore(BUNDLE_STORE, scope);
+      await deleteBundleStore(BUNDLE_PENDING_STORE, scope);
     } catch { /* localStorage remains available as a fallback */ }
   }
 
@@ -216,11 +240,16 @@
     return `${PENDING_PREFIX}${key}`;
   }
 
+  function validCacheRecord(record, expectedScope = '') {
+    return Boolean(record && record.schemaVersion === CACHE_SCHEMA_VERSION && (!expectedScope || record.scope === expectedScope) && Array.isArray(record.items));
+  }
+
   function readCache() {
     try {
-      const parsed = JSON.parse(storage.getItem(cacheKey()) || 'null');
+      const scope = cacheKey();
+      const parsed = JSON.parse(storage.getItem(scope) || 'null');
       if (!parsed || !Array.isArray(parsed.items)) return null;
-      return parsed;
+      return { ...parsed, schemaVersion: CACHE_SCHEMA_VERSION, scope };
     } catch {
       storage.removeItem(cacheKey());
       return null;
@@ -231,7 +260,7 @@
     try {
       const parsed = JSON.parse(storage.getItem(pendingKey()) || 'null');
       if (!parsed || !Array.isArray(parsed.items)) return null;
-      return parsed;
+      return { ...parsed, schemaVersion: CACHE_SCHEMA_VERSION, scope: bundleScope() };
     } catch {
       storage.removeItem(pendingKey());
       return null;
@@ -239,33 +268,42 @@
   }
 
   function writeCache(items, version = cacheVersion) {
-    const payload = { version: String(version || ''), fetchedAt: Date.now(), items };
+    const scope = cacheKey();
+    const payload = { schemaVersion: CACHE_SCHEMA_VERSION, scope, version: String(version || ''), fetchedAt: Date.now(), items };
     let saved = true;
-    try { storage.setItem(cacheKey(), JSON.stringify(payload)); } catch { saved = false; }
+    try { storage.setItem(scope, JSON.stringify(payload)); } catch { saved = false; }
     if (saved) {
       cacheVersion = payload.version;
-      cacheScope = cacheKey();
+      cacheScope = scope;
     }
-    void writeBundleDb({ version: payload.version, fetchedAt: payload.fetchedAt, items }).catch(() => undefined);
+    void writeBundleDb(payload, scope).catch(() => undefined);
     return saved;
   }
 
   function writePending(items, version, count) {
-    const payload = { baseVersion: String(cacheVersion || ''), version: String(version || ''), fetchedAt: Date.now(), count, items };
+    const scope = bundleScope();
+    const payload = { schemaVersion: CACHE_SCHEMA_VERSION, scope, baseVersion: String(cacheVersion || ''), version: String(version || ''), fetchedAt: Date.now(), count, items };
     try { storage.setItem(pendingKey(), JSON.stringify(payload)); } catch { /* pending cache is optional */ }
+    void writePendingDb(payload, scope).catch(() => undefined);
   }
 
-  function clearPending() {
+  function clearPending(scope = bundleScope(), pendingStorageKey = pendingKey()) {
     pendingPlays = null;
     pendingVersion = '';
     pendingUpdateCount = 0;
-    try { storage.removeItem(pendingKey()); } catch { /* pending cache is optional */ }
+    try { storage.removeItem(pendingStorageKey); } catch { /* pending cache is optional */ }
+    void deleteBundleStore(BUNDLE_PENDING_STORE, scope).catch(() => undefined);
   }
 
-  function restorePending() {
-    const pending = readPending();
+  async function restorePending() {
+    let pending = readPending();
+    try {
+      const durable = await readPendingDb(bundleScope());
+      if (durable && validCacheRecord(durable, bundleScope()) && (!pending || Number(durable.fetchedAt || 0) >= Number(pending.fetchedAt || 0))) pending = durable;
+    } catch { /* localStorage remains the fallback */ }
     if (!pending || String(pending.baseVersion || '') !== String(cacheVersion || '')) {
       try { storage.removeItem(pendingKey()); } catch { /* pending cache is optional */ }
+      try { await deleteBundleStore(BUNDLE_PENDING_STORE); } catch { /* pending cache is optional */ }
       return;
     }
     pendingPlays = pending.items;
@@ -275,12 +313,14 @@
       : countNewPlays(allPlays, pending.items);
   }
 
-  function clearContentCache() {
+  function clearContentCache(scope = bundleScope()) {
+    const previousPendingKey = pendingKey();
     allPlays = [];
-    clearPending();
+    clearPending(scope, previousPendingKey);
     cacheVersion = '';
     cacheScope = '';
     panel?.removeAttribute('data-items');
+    void clearBundleDb(scope);
   }
 
   function normalizePlayList(data) {
@@ -365,13 +405,15 @@
     ]));
   }
   function clearSession() {
+    sessionGeneration += 1;
+    const previousScope = bundleScope();
     storage.removeItem(TOKEN_KEY);
     storage.removeItem(WORLD_KEY);
     storage.removeItem(USER_KEY);
-    clearContentCache();
+    clearContentCache(previousScope);
   }
 
-  async function fetchStaticJson(path, fallbackPath = '') {
+  async function fetchStaticJson(path, fallbackPath = '', expectedSha256 = '') {
     const mode = await chooseTransport();
     const target = apiUrl(path);
     const url = mode === 'proxy' ? proxyUrl(target) : target;
@@ -379,24 +421,30 @@
     try { response = await fetchWithTimeout(url, { headers: { Accept: 'application/json, application/gzip' } }, 12000); } catch { throw connectionError(); }
     if (!response.ok) throw new Error(`数据包请求失败（${response.status}）`);
     if (!path.endsWith('.gz')) return response.json();
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (expectedSha256 && window.crypto?.subtle) {
+      const digest = await window.crypto.subtle.digest('SHA-256', bytes);
+      const actual = [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, '0')).join('');
+      if (actual.toLowerCase() !== String(expectedSha256).toLowerCase()) throw new Error('数据包校验失败。');
+    }
     if (typeof DecompressionStream === 'undefined') {
       if (!fallbackPath) throw new Error('当前环境不支持压缩数据包。');
       return fetchStaticJson(fallbackPath);
     }
-    const stream = response.body?.pipeThrough(new DecompressionStream('gzip'));
-    if (!stream) throw new Error('数据包解压失败。');
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
     return JSON.parse(await new Response(stream).text());
   }
 
   async function fetchBundleEntry(entry) {
     if (!entry?.url) throw new Error('数据包地址缺失。');
-    const bundle = await fetchStaticJson(entry.url, entry.plainUrl);
-    if (!bundle || Number(bundle.schemaVersion) !== 1 || String(bundle.worldId) !== String(world()?.id ?? world()?.name ?? '') || !Array.isArray(bundle.items)) throw new Error('数据包格式或世界不匹配。');
+    const bundle = await fetchStaticJson(entry.url, entry.plainUrl, entry.sha256);
+    if (!bundle || Number(bundle.schemaVersion) !== 1 || String(bundle.worldId) !== String(world()?.id ?? world()?.name ?? '') || String(bundle.bundleVersion) !== String(entry.version) || !Array.isArray(bundle.items)) throw new Error('数据包格式或世界不匹配。');
     return bundle;
   }
 
   async function fetchBundleSnapshot(fromVersion = '') {
     const manifest = await fetchStaticJson('/public-data/manifest.json');
+    if (!manifest || Number(manifest.schemaVersion) !== 1 || !manifest.worlds || typeof manifest.worlds !== 'object' || (manifest.deltas != null && typeof manifest.deltas !== 'object')) throw new Error('数据包清单格式无效。');
     const worldId = String(world()?.id ?? world()?.name ?? '');
     const entry = manifest?.worlds?.[worldId];
     if (!entry) throw new Error('当前世界没有可用数据包。');
@@ -408,7 +456,7 @@
     let totalBytes = 0;
     while (cursor !== String(entry.version)) {
       const delta = Object.values(manifest.deltas || {}).find((item) => String(item.worldId) === worldId && String(item.fromVersion) === cursor);
-      if (!delta) return fetchBundleEntry(entry);
+      if (!delta || !delta.url || !delta.sha256) return fetchBundleEntry(entry);
       chain.push(delta);
       totalBytes += Number(delta.compressedBytes || 0);
       cursor = String(delta.toVersion);
@@ -416,9 +464,11 @@
     }
     let snapshot = null;
     for (const delta of chain) {
-      const patch = await fetchStaticJson(delta.url);
-      if (!patch || !Array.isArray(patch.added) || !Array.isArray(patch.updated) || !Array.isArray(patch.deleted)) throw new Error('增量数据包格式无效。');
-      const byId = new Map((snapshot?.items || allPlays).map((play) => [String(play.id), play]));
+      const patch = await fetchStaticJson(delta.url, delta.plainUrl, delta.sha256);
+      if (!patch || Number(patch.schemaVersion) !== 1 || String(patch.worldId) !== worldId || String(patch.fromVersion) !== String(delta.fromVersion) || String(patch.toVersion) !== String(delta.toVersion) || !Array.isArray(patch.added) || !Array.isArray(patch.updated) || !Array.isArray(patch.deleted)) throw new Error('增量数据包格式无效。');
+      const baseItems = snapshot?.items || allPlays;
+      if (Number(patch.baseRecordCount) !== baseItems.length) return fetchBundleEntry(entry);
+      const byId = new Map(baseItems.map((play) => [String(play.id), play]));
       patch.deleted.forEach((id) => byId.delete(String(id)));
       [...patch.added, ...patch.updated].forEach((play) => byId.set(String(play.id), play));
       snapshot = { schemaVersion: 1, bundleVersion: patch.toVersion, worldId: Number(worldId), items: [...byId.values()] };
@@ -635,17 +685,18 @@
   async function loadPlays(force = false) {
     if (loading || syncing) return;
     let cached = readCache();
+    let durable = null;
     try {
-      const durable = await readBundleDb();
-      if (durable && (!cached || Number(durable.fetchedAt || 0) >= Number(cached.fetchedAt || 0))) {
-        cached = durable;
-      }
+      durable = await readBundleDb(cacheKey());
+      if (!validCacheRecord(durable, cacheKey())) durable = null;
+      if (durable && (!cached || Number(durable.fetchedAt || 0) >= Number(cached.fetchedAt || 0))) cached = durable;
+      else if (cached && !durable) void writeBundleDb({ ...cached, schemaVersion: CACHE_SCHEMA_VERSION, scope: cacheKey() }, cacheKey()).catch(() => undefined);
     } catch { /* localStorage cache remains the fallback */ }
     if (!force && cached) {
       allPlays = cached.items;
       cacheVersion = cached.version || '';
       cacheScope = cacheKey();
-      restorePending();
+      await restorePending();
       panel.dataset.loaded = '1';
       panel.dataset.items = '1';
       render();
@@ -660,7 +711,7 @@
       allPlays = cached.items;
       cacheVersion = cached.version || '';
       cacheScope = cacheKey();
-      restorePending();
+      await restorePending();
       panel.dataset.loaded = '1';
       panel.dataset.items = '1';
       render();
@@ -674,6 +725,9 @@
     if (syncing) return;
     syncing = true;
     loading = !background;
+    sessionGeneration += 1;
+    const generation = sessionGeneration;
+    const scope = cacheKey();
     let fallbackMessage = '';
     if (!background) {
       panel.dataset.loaded = '';
@@ -682,14 +736,15 @@
     try {
       let check = null;
       try { check = await api.check(cacheVersion); } catch { /* fallback to cached content when available */ }
-      if (!force && !check && cacheScope === cacheKey()) {
+      if (generation !== sessionGeneration || scope !== cacheKey()) return;
+      if (!force && !check && cacheScope === scope) {
         panel.dataset.loaded = '1';
         panel.dataset.items = '1';
         message('暂时无法检查更新，当前显示已缓存内容。', 'info');
         fallbackMessage = '暂时无法检查更新，当前显示已缓存内容。';
         return;
       }
-      if (!force && check && !check.changed && cacheScope === cacheKey()) {
+      if (!force && check && !check.changed && cacheScope === scope) {
         clearPending();
         panel.dataset.loaded = '1';
         panel.dataset.items = '1';
@@ -706,7 +761,8 @@
         nextPlays = normalizePlayList(data);
         nextVersion = String(check?.version || data?.version || cacheVersion || '');
       }
-      if (force || cacheScope !== cacheKey()) {
+      if (generation !== sessionGeneration || scope !== cacheKey()) return;
+      if (force || cacheScope !== scope) {
         allPlays = nextPlays;
         cacheVersion = nextVersion;
         if (!writeCache(allPlays, cacheVersion)) message('缓存保存失败，本次内容仅暂存于当前会话。', 'error');

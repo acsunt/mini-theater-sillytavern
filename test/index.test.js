@@ -46,3 +46,14 @@ test('clicking the badge is the only pending merge path', () => {
   assert.match(merge, /clearPending\(\)/);
   assert.match(source, /action === 'apply-updates'\) mergePendingPlays\(\)/);
 });
+
+test('bundle storage validates schema, scope, metadata, and hashes', () => {
+  assert.match(source, /BUNDLE_PENDING_STORE/);
+  assert.match(source, /CACHE_SCHEMA_VERSION/);
+  assert.match(source, /validCacheRecord\(/);
+  assert.match(source, /expectedSha256/);
+  assert.match(source, /数据包校验失败/);
+  assert.match(source, /manifest\.schemaVersion/);
+  assert.match(source, /patch\.baseRecordCount/);
+  assert.match(source, /patch\.fromVersion/);
+});
