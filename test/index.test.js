@@ -272,6 +272,17 @@ test('search field fits the placeholder and filter dropdowns share remaining wid
   assert.match(searchButtonRule, /transform:\s*translateY\(-1px\)/);
 });
 
+test('pager page-size and page-jump controls are centered and aligned', () => {
+  const css = fs.readFileSync(path.join(import.meta.dirname, '..', 'style.css'), 'utf8');
+  const controlsRule = css.match(/\.xjc-pager select, \.xjc-pager input\s*\{[^}]*\}/)?.[0] || '';
+  assert.match(controlsRule, /height:\s*30px/);
+  assert.match(controlsRule, /text-align:\s*center/);
+  assert.match(controlsRule, /text-align-last:\s*center/);
+  assert.match(css, /\.xjc-pager select option\s*\{[^}]*text-align:\s*center/);
+  assert.match(css, /\.xjc-pager input\s*\{[^}]*text-align:\s*center/);
+  assert.match(css, /\.xjc-pager-size, \.xjc-pager-jump\s*\{[^}]*align-items:\s*center[^}]*min-height:\s*30px/);
+});
+
 test('detail content and continuations split available space and rebalance when short', () => {
   const detail = section('function renderDetail', 'async function loadPlays');
   assert.match(detail, /xjc-detail-body/);

@@ -329,7 +329,7 @@
 .xjc-pager-pages button:disabled { cursor: default; opacity: .45; }
 .xjc-pager-status { min-width: 64px; text-align: center; color: var(--xjc-muted); }
 .xjc-pager-tools { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; }
-.xjc-pager-size, .xjc-pager-jump { display: inline-flex; align-items: center; gap: 5px; color: var(--xjc-muted); }
+.xjc-pager-size, .xjc-pager-jump { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; line-height: 1; color: var(--xjc-muted); }
 .xjc-pager select, .xjc-pager input {
   min-height: 30px;
   height: 30px;
@@ -338,10 +338,18 @@
   border-radius: 6px;
   background: var(--xjc-bg);
   color: var(--xjc-text);
-  padding: 2px 6px;
+  padding: 0 6px;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: 28px;
+  text-align: center;
+  text-align-last: center;
+  vertical-align: middle;
 }
-.xjc-pager input { width: 58px; }
-.xjc-pager-jump button { min-height: 30px; padding: 2px 9px; border: 1px solid var(--xjc-border); border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
+.xjc-pager select option { text-align: center; text-align-last: center; }
+.xjc-pager input { width: 58px; text-align: center; }
+.xjc-pager input::placeholder { text-align: center; }
+.xjc-pager-jump button { min-height: 30px; height: 30px; padding: 0 9px; box-sizing: border-box; border: 1px solid var(--xjc-border); border-radius: 6px; background: transparent; color: inherit; line-height: 1; cursor: pointer; }
 .xjc-toolbar input, .xjc-toolbar select, .xjc-toolbar .xjc-search-button {
   height: 34px;
   min-height: 34px;
