@@ -467,10 +467,6 @@
     return [...new Set(values.map((item) => displayText(item)).filter(Boolean))];
   }
 
-  function authorCategoryText(play) {
-    return [displayText(play?.authorName), ...categoryParts(play?.category)].filter(Boolean).join(' · ');
-  }
-
   function hasCompleteContent(items) {
     return Array.isArray(items) && items.length > 0 && items.every((play) => typeof play?.content === 'string');
   }
@@ -625,21 +621,24 @@
 
   const CARD_ICONS = {
     author: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.2"/><path d="M5 20c.7-3.4 3.3-5.2 7-5.2s6.3 1.8 7 5.2"/></svg>',
-    summary: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h9"/></svg>',
-    content: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h9l3 3v13H6z"/><path d="M15 4v3h3M9 12h6M9 16h6"/></svg>',
+    category: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8Z"/><circle cx="7.5" cy="7.5" r="1.2"/></svg>',
+    summary: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v11H10l-4.5 3v-3H4z"/><path d="M8 9.2h8M8 12.6h5"/></svg>',
   };
 
   function cardIcon(name) {
-    const icon = html('span', { class: 'xjc-card-icon', 'aria-hidden': 'true' });
-    icon.innerHTML = CARD_ICONS[name] || CARD_ICONS.content;
+    const icon = html('span', { class: 'xjc-row-icon', 'aria-hidden': 'true' });
+    icon.innerHTML = CARD_ICONS[name] || '';
     return icon;
   }
 
-  function cardTextRow(className, iconName, text) {
-    return html('span', { class: `xjc-card-row ${className}` }, [
-      cardIcon(iconName),
-      html('span', { class: 'xjc-card-row-text', text }),
-    ]);
+  function metaRowChildren(play, textClass = 'xjc-card-row-text') {
+    const author = displayText(play?.authorName);
+    const categories = categoryParts(play?.category);
+    const children = [];
+    if (author) children.push(cardIcon('author'), html('span', { class: textClass, text: author }));
+    if (author && categories.length) children.push(html('span', { class: 'xjc-meta-divider', 'aria-hidden': 'true' }));
+    if (categories.length) children.push(cardIcon('category'), html('span', { class: textClass, text: categories.join(' · ') }));
+    return children;
   }
 
   function iconButton(action, iconClass, label, active = false, playId = '') {
@@ -691,15 +690,22 @@
       const mainChildren = [
         html('strong', { class: 'xjc-card-title', text: displayText(play.title, `未命名${DISPLAY_NAME}`) }),
       ];
-      const metaText = authorCategoryText(play);
-      if (metaText) mainChildren.push(cardTextRow('xjc-card-author-row', 'author', metaText));
+      const metaChildren = metaRowChildren(play);
+      if (metaChildren.length) {
+        mainChildren.push(html('span', { class: 'xjc-card-row xjc-card-author-row' }, metaChildren));
+      }
       const summary = listSummary(play);
       const contentLine = firstContentLine(play);
       if (summary && summary !== '暂无简介' && summary !== contentLine) {
-        mainChildren.push(cardTextRow('xjc-card-summary-row', 'summary', summary));
+        mainChildren.push(html('span', { class: 'xjc-card-row xjc-card-summary-row' }, [
+          cardIcon('summary'),
+          html('span', { class: 'xjc-card-row-text', text: summary }),
+        ]));
       }
       if (contentLine && contentLine !== '暂无简介') {
-        mainChildren.push(cardTextRow('xjc-card-content-row', 'content', contentLine));
+        mainChildren.push(html('span', { class: 'xjc-card-row xjc-card-content-row' }, [
+          html('span', { class: 'xjc-card-row-text', text: contentLine }),
+        ]));
       }
       const main = html('button', { class: 'xjc-card', type: 'button', 'data-play-id': id }, mainChildren);
       const status = getPlayStatus(id);
@@ -1055,7 +1061,7 @@
         html('button', { type: 'button', class: randomMode === 'repeatable' ? 'xjc-primary' : '', 'data-action': 'random-mode-repeatable', text: '完全随机' }),
         html('button', { type: 'button', class: randomMode === 'unique' ? 'xjc-primary' : '', 'data-action': 'random-mode-unique', text: '不重复随机' }),
       ]),
-      randomMode === 'unique' ? html('button', { type: 'button', 'data-action': 'clear-random-seen', text: '重新开始不重复随机' }) : null,
+      randomMode === 'unique' ? html('button', { class: 'xjc-random-reset', type: 'button', 'data-action': 'clear-random-seen', text: '重新开始不重复随机' }) : null,
       html('div', { class: 'xjc-message', role: 'status' }),
     ].filter(Boolean));
   }
@@ -1433,16 +1439,30 @@
     }
     const content = displayText(play.content || play.contentPreview);
     panel.append(html('div', { class: 'xjc-detail-meta-row' }, [
-      html('span', { class: 'xjc-meta xjc-detail-meta', text: authorCategoryText(play) }),
+      html('span', { class: 'xjc-meta xjc-detail-meta' }, metaRowChildren(play, 'xjc-detail-meta-text')),
       html('span', { class: 'xjc-word-count', text: `${content.length}字` }),
     ]));
     const summary = displayText(play.summary);
-    if (summary) panel.append(html('p', { class: 'xjc-summary', text: summary }));
+    if (summary) {
+      panel.append(html('p', { class: 'xjc-summary xjc-detail-summary' }, [
+        cardIcon('summary'),
+        html('span', { class: 'xjc-detail-summary-text', text: summary }),
+      ]));
+    }
     const detailIndex = listSnapshotIds.indexOf(String(play.id));
     const previousDisabled = detailIndex <= 0;
     const nextDisabled = detailIndex < 0 || detailIndex >= listSnapshotIds.length - 1;
     const detailBody = html('div', { class: `xjc-detail-body${detailContinuations.length ? '' : ' is-single'}` });
     detailBody.append(html('div', { class: 'xjc-detail-block xjc-detail-content-block' }, [
+      html('div', { class: 'xjc-content-head' }, [
+        html('button', {
+          class: 'xjc-icon-copy',
+          type: 'button',
+          'data-action': 'copy',
+          'aria-label': '复制正文',
+          title: '复制正文',
+        }, [html('span', { class: 'fa-solid fa-copy', 'aria-hidden': 'true' })]),
+      ]),
       html('pre', { class: 'xjc-content', text: content || '暂无正文' }),
     ]));
     if (detailContinuations.length) {
@@ -1456,16 +1476,13 @@
           html('div', { class: 'xjc-continuation-head' }, [
             html('div', { class: 'xjc-continuation-info' }, infoChildren),
             html('button', {
-              class: 'xjc-continuation-copy',
+              class: 'xjc-icon-copy',
               type: 'button',
               'data-action': 'copy-continuation',
               'data-continuation-index': index,
               'aria-label': '复制这篇续写',
               title: '复制这篇续写',
-            }, [
-              html('span', { class: 'fa-solid fa-copy', 'aria-hidden': 'true' }),
-              html('span', { text: '复制' }),
-            ]),
+            }, [html('span', { class: 'fa-solid fa-copy', 'aria-hidden': 'true' })]),
           ]),
           html('pre', { class: 'xjc-content xjc-continuation-content', text: continuationContent }),
         ];
@@ -1488,7 +1505,6 @@
       ]),
     ]));
     panel.append(html('div', { class: 'xjc-actions' }, [
-      html('button', { type: 'button', 'data-action': 'copy', text: '复制' }),
       html('button', { class: 'xjc-primary', type: 'button', 'data-action': 'fill', text: '填入' }),
       html('div', { class: 'xjc-detail-nav' }, [
         html('button', { type: 'button', 'data-action': 'previous-detail', disabled: previousDisabled, 'aria-label': '上一条', title: '上一条' }, [html('span', { class: 'fa-solid fa-chevron-left', 'aria-hidden': 'true' })]),

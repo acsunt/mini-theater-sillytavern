@@ -282,17 +282,23 @@ test('detail content and continuations split available space and rebalance when 
   assert.match(css, /\.xjc-continuation \.xjc-continuation-content\s*\{[^}]*overflow:\s*auto/);
 });
 
-test('each continuation has its own copy button', () => {
+test('detail copy buttons are icon-only and placed at content top-right', () => {
   const detail = section('function renderDetail', 'async function loadPlays');
+  assert.match(detail, /xjc-content-head/);
+  assert.match(detail, /class: 'xjc-icon-copy'[\s\S]*data-action': 'copy'[\s\S]*fa-copy/);
   assert.match(detail, /detailContinuations\.forEach\(\(continuation, index\)/);
   assert.match(detail, /copy-continuation/);
   assert.match(detail, /data-continuation-index/);
-  assert.match(detail, /xjc-continuation-copy/);
-  assert.match(detail, /text: '复制'/);
+  assert.match(detail, /class: 'xjc-icon-copy'[\s\S]*fa-copy/);
+  assert.doesNotMatch(detail, /class: 'xjc-icon-copy'[\s\S]{0,800}text: '复制'/);
+  assert.doesNotMatch(detail, /xjc-actions[\s\S]{0,200}data-action': 'copy'/);
   const handler = section("else if (action === 'copy-continuation'", "else if (action === 'copy-play'");
   assert.match(handler, /detailContinuations\[/);
   assert.match(handler, /navigator\.clipboard\.writeText\(text\)/);
   assert.match(handler, /已复制续写/);
+  const css = fs.readFileSync(path.join(import.meta.dirname, '..', 'style.css'), 'utf8');
+  assert.match(css, /\.xjc-content-head\s*\{[^}]*justify-content:\s*flex-end/);
+  assert.match(css, /\.xjc-icon-copy\s*\{[^}]*display:\s*grid/);
 });
 
 test('list cards show the first content line and footer actions', () => {
@@ -301,10 +307,12 @@ test('list cards show the first content line and footer actions', () => {
   assert.match(firstLine, /listSummary\(play\)/);
   const list = section('function renderList', 'function clearSession');
   assert.match(list, /firstContentLine\(play\)/);
+  assert.match(list, /metaRowChildren\(play\)/);
   assert.match(list, /xjc-card-author-row/);
   assert.match(list, /xjc-card-summary-row/);
   assert.match(list, /xjc-card-content-row/);
-  assert.match(list, /cardTextRow/);
+  assert.match(list, /cardIcon\('summary'\)/);
+  assert.doesNotMatch(list, /cardIcon\('content'\)/);
   assert.match(list, /xjc-card-footer/);
   assert.match(list, /copy-play/);
   assert.match(list, /fill-play/);
@@ -315,11 +323,40 @@ test('list cards show the first content line and footer actions', () => {
   assert.match(actions, /fill\(text\)/);
   assert.match(actions, /await send\(text\)/);
   const icons = section('const CARD_ICONS', 'function cardIcon');
+  assert.match(icons, /author:/);
+  assert.match(icons, /category:/);
+  assert.match(icons, /summary:/);
+  assert.doesNotMatch(icons, /content:/);
   assert.match(icons, /<svg viewBox="0 0 24 24"/);
   const css = fs.readFileSync(path.join(import.meta.dirname, '..', 'style.css'), 'utf8');
   assert.match(css, /\.xjc-card-footer\s*\{[^}]*justify-content:\s*space-between/);
-  assert.match(css, /\.xjc-card \.xjc-card-icon svg/);
+  assert.match(css, /\.xjc-row-icon svg/);
   assert.match(css, /\.xjc-card \.xjc-card-content-row \.xjc-card-row-text\s*\{[^}]*white-space:\s*nowrap/);
+});
+
+test('author and category are separated by a divider in list and detail', () => {
+  const metaHelper = section('function metaRowChildren', 'function iconButton');
+  assert.match(metaHelper, /cardIcon\('author'\)/);
+  assert.match(metaHelper, /xjc-meta-divider/);
+  assert.match(metaHelper, /cardIcon\('category'\)/);
+  const detail = section('function renderDetail', 'async function loadPlays');
+  assert.match(detail, /metaRowChildren\(play, 'xjc-detail-meta-text'\)/);
+  assert.match(detail, /cardIcon\('summary'\)/);
+  assert.match(detail, /xjc-detail-summary/);
+  const css = fs.readFileSync(path.join(import.meta.dirname, '..', 'style.css'), 'utf8');
+  assert.match(css, /\.xjc-meta-divider\s*\{[^}]*width:\s*1px/);
+  assert.match(css, /\.xjc-detail-summary\s*\{[^}]*display:\s*flex/);
+});
+
+test('random reset button has visible styling and comfortable height', () => {
+  const random = section('function renderRandom', 'function renderExperimental');
+  assert.match(random, /class: 'xjc-random-reset'/);
+  const css = fs.readFileSync(path.join(import.meta.dirname, '..', 'style.css'), 'utf8');
+  const rule = css.match(/\.xjc-random-reset\s*\{[^}]*\}/)?.[0] || '';
+  assert.match(rule, /width:\s*100%/);
+  assert.match(rule, /min-height:\s*40px/);
+  assert.match(rule, /background:\s*#353943 !important/);
+  assert.match(rule, /color:\s*#f6f7fb !important/);
 });
 
 test('detail meta spacing stays compact', () => {
