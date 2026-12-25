@@ -102,8 +102,10 @@ test('插件 GitHub 文档不得携带网站项目或部署地址', () => {
 });
 test('panel and loading styles stay opaque and visible', () => {
   const css = fs.readFileSync(path.join(import.meta.dirname, '..', 'style.css'), 'utf8');
-  assert.match(css, /\.xjc-panel[\s\S]*background: #242225 !important/);
-  assert.match(css, /\.xjc-panel::before[\s\S]*background: #242225 !important/);
+  assert.match(css, /\.xjc-root, \.xjc-settings\s*\{[^}]*--xjc-panel:\s*#242225/);
+  assert.match(css, /\.xjc-root\.xjc-theme-light\s*\{[^}]*--xjc-panel:\s*#faf9f7/);
+  assert.match(css, /\.xjc-panel[\s\S]*background: var\(--xjc-panel\) !important/);
+  assert.match(css, /\.xjc-panel::before[\s\S]*background: var\(--xjc-panel\) !important/);
   assert.match(css, /\.xjc-loading/);
   assert.match(css, /@keyframes xjc-spin/);
 });
@@ -386,8 +388,8 @@ test('random reset button has visible styling and comfortable height', () => {
   const rule = css.match(/\.xjc-random-reset\s*\{[^}]*\}/)?.[0] || '';
   assert.match(rule, /width:\s*100%/);
   assert.match(rule, /min-height:\s*40px/);
-  assert.match(rule, /background:\s*#353943 !important/);
-  assert.match(rule, /color:\s*#f6f7fb !important/);
+  assert.match(rule, /background:\s*var\(--xjc-control-bg\) !important/);
+  assert.match(rule, /color:\s*var\(--xjc-control-text\) !important/);
 });
 
 test('detail meta spacing stays compact', () => {
@@ -432,7 +434,7 @@ test('preference summary menu switches between four mark views', () => {
   assert.match(view, /listScrollTop = 0/);
   const css = fs.readFileSync(path.join(import.meta.dirname, '..', 'style.css'), 'utf8');
   assert.match(css, /\.xjc-preference-menu\s*\{[^}]*position:\s*absolute/);
-  assert.match(css, /\.xjc-preference-menu-item\s*\{[^}]*display:\s*flex/);
+  assert.match(css, /\.xjc-preference-menu-item, \.xjc-theme-menu-item\s*\{[^}]*display:\s*flex/);
 });
 
 test('eye button hides list mark actions and floats utilities onto content row', () => {
@@ -467,6 +469,33 @@ test('background render and reopen keep list scroll position', () => {
   assert.match(list, /list\.scrollTop = listScrollTop/);
   const sync = section('async function syncPlays', 'async function openPlay');
   assert.match(sync, /finally[\s\S]*render\(\)/);
+});
+
+test('theme button switches between tavern dark and light modes', () => {
+  assert.match(source, /themeMode: \['tavern', 'dark', 'light'\]\.includes\(value\?\.themeMode\) \? value\.themeMode : 'tavern'/);
+  assert.match(source, /function themeMode\(\)/);
+  assert.match(source, /function setThemeMode\(mode\)/);
+  assert.match(source, /function isTavernLightTheme\(\)/);
+  assert.match(source, /function applyTheme\(\)/);
+  assert.match(source, /xjc-theme-\$\{mode\}/);
+  const render = section('function render()', 'function renderLogin');
+  assert.match(render, /applyTheme\(\)/);
+  assert.match(render, /toggle-theme-menu/);
+  assert.match(render, /theme-mode/);
+  assert.match(render, /'tavern', 'fa-circle-half-stroke', '跟随酒馆'/);
+  assert.match(render, /'dark', 'fa-moon', '深色'/);
+  assert.match(render, /'light', 'fa-sun', '浅色'/);
+  const handler = section("else if (action === 'toggle-theme-menu'", "else if (action === 'toggle-card-actions'");
+  assert.match(handler, /themeMenuOpen = !themeMenuOpen/);
+  assert.match(handler, /preferenceMenuOpen = false/);
+  assert.match(source, /else if \(action === 'theme-mode'\)[\s\S]*setThemeMode\(button\.dataset\.themeMode \|\| 'tavern'\)/);
+  assert.match(source, /const onTheme = \(\) => applyTheme\(\)/);
+  const css = fs.readFileSync(path.join(import.meta.dirname, '..', 'style.css'), 'utf8');
+  assert.match(css, /\.xjc-root\.xjc-theme-tavern\.xjc-tavern-light\s*\{/);
+  assert.match(css, /\.xjc-root\.xjc-theme-dark\s*\{[^}]*--xjc-panel:\s*#242225/);
+  assert.match(css, /\.xjc-root\.xjc-theme-light\s*\{[^}]*--xjc-panel:\s*#faf9f7[^}]*--xjc-text:\s*#242226/);
+  assert.match(css, /\.xjc-theme-menu\s*\{[^}]*position:\s*absolute[^}]*right:\s*0/);
+  assert.match(css, /\.xjc-theme-menu-item/);
 });
 
 test('plugin lifecycle invalidates async work and removes entry points', () => {

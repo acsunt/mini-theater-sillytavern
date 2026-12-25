@@ -26,7 +26,6 @@
     apiBaseUrl: DEFAULT_API,
     magicWandEnabled: true,
     floatingBallEnabled: true,
-    followTheme: true,
     settingsCollapsed: false,
     floatingBallPosition: { right: 20, bottom: 24 },
   };
@@ -61,6 +60,7 @@
   let authorDraft = '';
   let preferenceView = 'all';
   let preferenceMenuOpen = false;
+  let themeMenuOpen = false;
   let pageSize = 30;
   let pageInput = '';
   let detailRequestGeneration = 0;
@@ -495,6 +495,7 @@
       bookmarks: normalizeIdList(value?.bookmarks),
       playStatus,
       cardActionsVisible: value?.cardActionsVisible === true,
+      themeMode: ['tavern', 'dark', 'light'].includes(value?.themeMode) ? value.themeMode : 'tavern',
     };
   }
 
@@ -541,6 +542,55 @@
   function setCardActionsHidden(hidden) {
     const current = preferences();
     savePreferences({ ...current, cardActionsVisible: !hidden });
+  }
+
+  function themeMode() {
+    return preferences().themeMode || 'tavern';
+  }
+
+  function setThemeMode(mode) {
+    if (!['tavern', 'dark', 'light'].includes(mode)) return;
+    const current = preferences();
+    savePreferences({ ...current, themeMode: mode });
+    applyTheme();
+  }
+
+  function colorLuminance(value) {
+    const text = String(value || '').trim();
+    const rgb = text.match(/^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i);
+    if (rgb) {
+      const [r, g, b] = rgb.slice(1, 4).map(Number);
+      return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+    }
+    const hex = text.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+    if (hex) {
+      const raw = hex[1].length === 3 ? hex[1].split('').map((ch) => `${ch}${ch}`).join('') : hex[1];
+      const r = parseInt(raw.slice(0, 2), 16);
+      const g = parseInt(raw.slice(2, 4), 16);
+      const b = parseInt(raw.slice(4, 6), 16);
+      return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+    }
+    return null;
+  }
+
+  function isTavernLightTheme() {
+    try {
+      const styles = window.getComputedStyle(document.body);
+      const luminance = colorLuminance(styles.getPropertyValue('--SmartThemeBodyColor'))
+        ?? colorLuminance(styles.color);
+      if (luminance != null) return luminance < 0.55;
+    } catch { /* default to dark surface */ }
+    return false;
+  }
+
+  function applyTheme() {
+    const target = root || document.getElementById(ROOT_ID);
+    if (!target) return;
+    const mode = themeMode();
+    target.classList.remove('xjc-theme-tavern', 'xjc-theme-dark', 'xjc-theme-light', 'xjc-tavern-light');
+    target.classList.add(`xjc-theme-${mode}`);
+    target.classList.toggle('xjc-follow-theme', mode === 'tavern');
+    if (mode === 'tavern') target.classList.toggle('xjc-tavern-light', isTavernLightTheme());
   }
 
   function setPlayStatus(id, status) {
@@ -1213,6 +1263,7 @@
     loading = false;
     syncing = false;
     preferenceMenuOpen = false;
+    themeMenuOpen = false;
     resetDetailState();
     experimentalOpen = false;
     randomOpen = false;
@@ -1229,6 +1280,7 @@
 
   function openChildView(view) {
     preferenceMenuOpen = false;
+    themeMenuOpen = false;
     experimentalOpen = view === 'experimental';
     randomOpen = view === 'random';
     randomResult = view === 'random' ? randomResult : null;
@@ -1244,6 +1296,7 @@
     panel = html('section', { class: 'xjc-panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': DISPLAY_NAME, hidden: '' });
     root.append(panel);
     document.body.append(root);
+    applyTheme();
     panel.addEventListener('click', handlePanelClick);
     panel.addEventListener('change', handlePanelChange);
     panel.addEventListener('input', handlePanelInput);
@@ -1262,6 +1315,13 @@
         const trigger = panel.querySelector('[data-action="toggle-preference-menu"]');
         trigger?.setAttribute('aria-expanded', 'false');
         if (trigger && preferenceView === 'all') trigger.classList.remove('is-active');
+      }
+      if (themeMenuOpen && !path.some((node) => node?.classList?.contains?.('xjc-theme-menu-wrap'))) {
+        themeMenuOpen = false;
+        panel.querySelector('.xjc-theme-menu')?.remove();
+        const trigger = panel.querySelector('[data-action="toggle-theme-menu"]');
+        trigger?.setAttribute('aria-expanded', 'false');
+        trigger?.classList.remove('is-active');
       }
       if (path.includes(panel) || path.includes(floatingBall) || path.includes(wandEntry)) return;
       closePanel();
@@ -1301,6 +1361,7 @@
 
   function render() {
     if (!panel) return;
+    applyTheme();
     const previousList = panel.querySelector('[data-list]');
     if (previousList) listScrollTop = previousList.scrollTop;
     panel.replaceChildren();
@@ -1352,12 +1413,42 @@
       'aria-pressed': String(!actionsHidden),
       title: actionsHidden ? '显示列表标记按钮' : '隐藏列表标记按钮',
     }, [html('span', { class: `fa-solid ${actionsHidden ? 'fa-eye-slash' : 'fa-eye'}`, 'aria-hidden': 'true' })]);
+    const themeItems = [
+      ['tavern', 'fa-circle-half-stroke', '跟随酒馆'],
+      ['dark', 'fa-moon', '深色'],
+      ['light', 'fa-sun', '浅色'],
+    ];
+    const activeTheme = themeItems.find(([mode]) => mode === themeMode()) || themeItems[0];
+    const themeMenu = html('div', { class: 'xjc-theme-menu-wrap' }, [
+      html('button', {
+        class: `xjc-icon-button xjc-theme-button${themeMenuOpen ? ' is-active' : ''}`,
+        type: 'button',
+        'data-action': 'toggle-theme-menu',
+        'aria-label': `主题：${activeTheme[2]}`,
+        'aria-haspopup': 'menu',
+        'aria-expanded': String(themeMenuOpen),
+        title: `主题：${activeTheme[2]}`,
+      }, [html('span', { class: `fa-solid ${activeTheme[1]}`, 'aria-hidden': 'true' })]),
+      themeMenuOpen ? html('div', { class: 'xjc-theme-menu', role: 'menu' }, themeItems.map(([mode, icon, label]) => html('button', {
+        class: `xjc-theme-menu-item${themeMode() === mode ? ' is-active' : ''}`,
+        type: 'button',
+        role: 'menuitem',
+        'data-action': 'theme-mode',
+        'data-theme-mode': mode,
+        'aria-pressed': String(themeMode() === mode),
+        title: `主题：${label}`,
+      }, [
+        html('span', { class: `fa-solid ${icon}`, 'aria-hidden': 'true' }),
+        html('span', { text: label }),
+      ]))) : null,
+    ]);
     const showListTools = Boolean(token() && !currentPlay && !detailLoading && !detailError);
     const title = html('div', { class: 'xjc-header' }, [
       showListTools ? preferenceMenu() : null,
       showListTools ? eyeButton : null,
       html('span', { class: 'xjc-world', text: displayText(world()?.name) }),
       displayText(username()) ? html('span', { class: 'xjc-user', text: displayText(username()), title: displayText(username()) }) : null,
+      themeMenu,
       token() ? html('button', { class: 'xjc-icon-button', type: 'button', 'data-action': 'logout', 'aria-label': '切换账号', title: '切换账号' }, [html('span', { class: 'fa-solid fa-right-from-bracket', 'aria-hidden': 'true' })]) : null,
       token() ? html('button', { class: 'xjc-icon-button xjc-experimental-button', type: 'button', 'data-action': 'open-experimental', 'aria-label': '实验功能', title: '实验功能' }, [html('span', { class: 'fa-solid fa-flask', 'aria-hidden': 'true' })]) : null,
       token() ? html('button', { class: 'xjc-icon-button', type: 'button', 'data-action': 'open-random', 'aria-label': '随机抽取', title: '随机抽取' }, [html('span', { class: 'fa-solid fa-dice', 'aria-hidden': 'true' })]) : null,
@@ -1877,6 +1968,17 @@
       }
       else if (action === 'toggle-preference-menu') {
         preferenceMenuOpen = !preferenceMenuOpen;
+        themeMenuOpen = false;
+        rerenderKeepingListScroll();
+      }
+      else if (action === 'toggle-theme-menu') {
+        themeMenuOpen = !themeMenuOpen;
+        preferenceMenuOpen = false;
+        rerenderKeepingListScroll();
+      }
+      else if (action === 'theme-mode') {
+        setThemeMode(button.dataset.themeMode || 'tavern');
+        themeMenuOpen = false;
         rerenderKeepingListScroll();
       }
       else if (action === 'toggle-card-actions') {
@@ -1887,6 +1989,7 @@
         const view = button.dataset.view || 'all';
         preferenceView = view === 'all' || preferenceView === view ? 'all' : view;
         preferenceMenuOpen = false;
+        themeMenuOpen = false;
         currentPage = 1;
         pageInput = '';
         listScrollTop = 0;
@@ -2088,7 +2191,6 @@
       html('div', { id: 'xjc-chajian-settings-content', class: 'inline-drawer-content', hidden: collapsed }, [
         settingToggle('magicWandEnabled', '显示魔法棒入口'),
         settingToggle('floatingBallEnabled', '显示悬浮球入口'),
-        settingToggle('followTheme', '跟随 SillyTavern 主题'),
         html('label', { class: 'xjc-setting-label xjc-site-label' }, [html('span', { text: '网站地址' }), html('input', { value: settings.apiBaseUrl, 'data-setting': 'apiBaseUrl', type: 'url' })]),
         html('button', { type: 'button', 'data-xjc-setting-action': 'logout', text: '退出游客账号' }),
       ]),
@@ -2272,7 +2374,7 @@
     const submit = (event) => { if (event.target.closest?.(`#${ROOT_ID}`)) handlePanelSubmit(event); };
     document.addEventListener('submit', submit);
     listeners.push(() => document.removeEventListener('submit', submit));
-    const onTheme = () => { if (settings.followTheme) root?.classList.toggle('xjc-follow-theme', true); };
+    const onTheme = () => applyTheme();
     window.addEventListener('theme-updated', onTheme);
     onTheme();
     listeners.push(() => window.removeEventListener('theme-updated', onTheme));
@@ -2294,6 +2396,7 @@
     randomOpen = false;
     randomResult = null;
     preferenceMenuOpen = false;
+    themeMenuOpen = false;
     currentPlay = null;
     detailContinuations = [];
     panelHistoryActive = false;
