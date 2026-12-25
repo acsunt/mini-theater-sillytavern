@@ -265,6 +265,11 @@ test('search field fits the placeholder and filter dropdowns share remaining wid
   assert.match(selectRule, /text-align-last:\s*center/);
   assert.match(css, /\.xjc-toolbar select option\s*\{[^}]*text-align:\s*left/);
   assert.match(css, /\.xjc-search-field input:not\(:placeholder-shown\)/);
+  const searchButtonRule = css.match(/\.xjc-toolbar \.xjc-search-button\s*\{[^}]*\}/)?.[0] || '';
+  assert.match(searchButtonRule, /display:\s*flex/);
+  assert.match(searchButtonRule, /align-items:\s*center/);
+  assert.match(searchButtonRule, /justify-content:\s*center/);
+  assert.match(searchButtonRule, /transform:\s*translateY\(-1px\)/);
 });
 
 test('detail content and continuations split available space and rebalance when short', () => {
@@ -309,8 +314,9 @@ test('detail copy buttons are icon-only inside the content box top-right', () =>
   assert.doesNotMatch(css, /\.xjc-content-head/);
   assert.match(css, /\.xjc-icon-copy\s*\{[^}]*position:\s*absolute[^}]*top:\s*4px[^}]*right:\s*4px/);
   assert.match(css, /\.xjc-icon-copy\s*\{[^}]*width:\s*22px[^}]*height:\s*22px/);
-  assert.match(css, /\.xjc-detail-block \.xjc-content-wrap > \.xjc-content\s*\{[^}]*padding-right:\s*12px/);
-  assert.match(css, /\.xjc-detail-block \.xjc-content-wrap > \.xjc-content::before\s*\{[^}]*float:\s*right[^}]*width:\s*26px[^}]*height:\s*1\.7em/);
+  assert.doesNotMatch(css, /\.xjc-detail-block \.xjc-content-wrap > \.xjc-content::before/);
+  const blockContentRule = css.match(/\.xjc-detail-block \.xjc-content-wrap > \.xjc-content\s*\{[^}]*\}/)?.[0] || '';
+  assert.doesNotMatch(blockContentRule, /padding-right/);
 });
 
 test('list cards show the first content line and footer actions', () => {
