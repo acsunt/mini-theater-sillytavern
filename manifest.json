@@ -5,5 +5,5 @@
   "css": "style.css",
   "author": "不知名小剧场",
   "version": "0.2.9",
-  "minimum_client_version": "1.19.0"
+  "minimum_client_version": "1.15.0"
 }
