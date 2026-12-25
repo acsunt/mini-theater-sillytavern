@@ -19,6 +19,7 @@
   const BUNDLE_STORE = 'content';
   const BUNDLE_PENDING_STORE = 'pending';
   const CACHE_SCHEMA_VERSION = 2;
+  const PREFERENCES_KEY = 'xjc-chajian.play-preferences.v1';
   const DEFAULT_API = 'https://mini-theater-review-loop.pages.dev';
   const DISPLAY_NAME = '不知名小剧场';
   const DEFAULT_SETTINGS = {
@@ -56,6 +57,11 @@
   let searchDraft = '';
   let categoryFilter = '';
   let categoryDraft = '';
+  let authorFilter = '';
+  let authorDraft = '';
+  let preferenceView = 'all';
+  let pageSize = 30;
+  let pageInput = '';
   let detailRequestGeneration = 0;
   let allPlays = [];
   let pendingPlays = null;
@@ -90,6 +96,20 @@
   const isTauriTavern = () => Boolean(window.__TAURITAVERN__ || window.__TAURI__ || window.__TAURI_INTERNALS__);
   const storage = window.localStorage;
 
+  function withTimeout(promise, ms, message = '操作超时') {
+    let timer;
+    return Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = window.setTimeout(() => reject(new Error(message)), ms);
+      }),
+    ]).finally(() => window.clearTimeout(timer));
+  }
+
+  function nextPaint() {
+    return new Promise((resolve) => window.setTimeout(resolve, 0));
+  }
+
   function bundleScope() {
     const w = world();
     return `${String(settings.apiBaseUrl || DEFAULT_API).replace(/\/$/, '')}|${w?.id ?? w?.name ?? ''}|${username()}`;
@@ -103,7 +123,12 @@
         if (!request.result.objectStoreNames.contains(BUNDLE_STORE)) request.result.createObjectStore(BUNDLE_STORE, { keyPath: 'scope' });
         if (!request.result.objectStoreNames.contains(BUNDLE_PENDING_STORE)) request.result.createObjectStore(BUNDLE_PENDING_STORE, { keyPath: 'scope' });
       };
-      request.onsuccess = () => resolve(request.result);
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onversionchange = () => db.close();
+        resolve(db);
+      };
+      request.onblocked = () => reject(new Error('本地数据库被其他页面占用。'));
       request.onerror = () => reject(request.error || new Error('本地数据库打开失败。'));
     });
   }
@@ -310,16 +335,21 @@
     const scope = cacheKey();
     const payload = { schemaVersion: CACHE_SCHEMA_VERSION, scope, bundleComplete: Boolean(bundleComplete), version: String(version || ''), fetchedAt: Date.now(), items };
     cacheWritePromise = cacheWritePromise.then(async () => {
-      let saved = true;
-      try { storage.setItem(scope, JSON.stringify(payload)); } catch { saved = false; }
+      let localSaved = true;
+      try { storage.setItem(scope, JSON.stringify(payload)); } catch { localSaved = false; }
+      let idbSaved = false;
+      try {
+        await withTimeout(writeBundleDb(payload, scope), 6000, '本地缓存写入超时');
+        idbSaved = true;
+      } catch { /* localStorage or in-memory cache remains usable */ }
+      const saved = localSaved || idbSaved;
       if (saved) {
         cacheVersion = payload.version;
         cacheScope = scope;
         cacheBundleComplete = payload.bundleComplete;
       }
-      try { await writeBundleDb(payload, scope); } catch { saved = false; }
       return saved;
-    });
+    }).catch(() => false);
     return cacheWritePromise;
   }
 
@@ -341,7 +371,7 @@
   async function restorePending() {
     let pending = readPending();
     try {
-      const durable = await readPendingDb(bundleScope());
+      const durable = await withTimeout(readPendingDb(bundleScope()), 2500, '读取待更新缓存超时');
       if (durable && validCacheRecord(durable, bundleScope()) && (!pending || Number(durable.fetchedAt || 0) >= Number(pending.fetchedAt || 0))) pending = durable;
     } catch { /* localStorage remains the fallback */ }
     if (!pending || String(pending.baseVersion || '') !== String(cacheVersion || '')) {
@@ -376,7 +406,12 @@
 
   function normalizePlayList(data) {
     const items = Array.isArray(data) ? data : (data?.items || data?.plays || []);
-    return Array.isArray(items) ? items.map(normalizePlay).filter(Boolean) : [];
+    const bundleContinuationsIncluded = data && !Array.isArray(data)
+      ? data.continuationsIncluded === true
+      : false;
+    return Array.isArray(items)
+      ? items.map((item) => normalizePlay(item, bundleContinuationsIncluded)).filter(Boolean)
+      : [];
   }
 
   function displayText(value, fallback = '') {
@@ -403,9 +438,15 @@
     return Array.isArray(source) ? source.map(normalizeContinuation).filter(Boolean) : [];
   }
 
-  function normalizePlay(value) {
+  function normalizePlay(value, bundleContinuationsIncluded = false) {
     if (!value || typeof value !== 'object') return null;
+    const hasContinuationField = Object.prototype.hasOwnProperty.call(value, 'continuations')
+      || Object.prototype.hasOwnProperty.call(value, 'continuation')
+      || Object.prototype.hasOwnProperty.call(value, 'extensions');
     const continuationSource = value.continuations ?? value.continuation ?? value.extensions ?? [];
+    const continuationsIncluded = value.continuationsIncluded === true
+      || bundleContinuationsIncluded
+      || (hasContinuationField && value.continuationsComplete !== false);
     return {
       ...value,
       id: displayText(value.id),
@@ -416,7 +457,8 @@
       contentPreview: displayText(value.contentPreview ?? value.preview),
       content: value.content == null ? '' : displayText(value.content),
       continuations: normalizeContinuations(continuationSource),
-      continuationsComplete: value.continuationsComplete !== false && (value.continuations != null || value.continuation != null || value.extensions != null),
+      continuationsIncluded,
+      continuationsComplete: continuationsIncluded,
     };
   }
 
@@ -437,11 +479,87 @@
     return Boolean(record?.bundleComplete === true && hasCompleteContent(record.items));
   }
 
+  let preferenceState = null;
+
+  function normalizeIdList(value) {
+    return [...new Set((Array.isArray(value) ? value : []).map((id) => displayText(id)).filter(Boolean))];
+  }
+
+  function normalizePreferences(value) {
+    const playStatus = {};
+    if (value?.playStatus && typeof value.playStatus === 'object') {
+      Object.entries(value.playStatus).forEach(([id, status]) => {
+        const key = displayText(id);
+        if (key && (status === 'played' || status === 'skipped')) playStatus[key] = status;
+      });
+    }
+    return {
+      favorites: normalizeIdList(value?.favorites),
+      bookmarks: normalizeIdList(value?.bookmarks),
+      playStatus,
+    };
+  }
+
+  function preferences() {
+    if (preferenceState) return preferenceState;
+    try {
+      preferenceState = normalizePreferences(JSON.parse(storage.getItem(PREFERENCES_KEY) || 'null'));
+    } catch {
+      preferenceState = normalizePreferences(null);
+    }
+    return preferenceState;
+  }
+
+  function savePreferences(next) {
+    preferenceState = normalizePreferences(next);
+    try { storage.setItem(PREFERENCES_KEY, JSON.stringify(preferenceState)); } catch { /* in-memory preferences remain usable */ }
+    return preferenceState;
+  }
+
+  function isPreferenceMarked(listName, id) {
+    return preferences()[listName].includes(String(id));
+  }
+
+  function togglePreferenceMark(listName, id) {
+    const key = String(id || '');
+    if (!key) return false;
+    const current = preferences();
+    const marked = current[listName].includes(key);
+    const nextList = marked
+      ? current[listName].filter((item) => item !== key)
+      : [key, ...current[listName]];
+    savePreferences({ ...current, [listName]: nextList });
+    return !marked;
+  }
+
+  function getPlayStatus(id) {
+    return preferences().playStatus[String(id || '')] || '';
+  }
+
+  function setPlayStatus(id, status) {
+    const key = String(id || '');
+    if (!key) return;
+    const current = preferences();
+    const nextStatus = { ...current.playStatus };
+    if (status === 'played' || status === 'skipped') nextStatus[key] = status;
+    else delete nextStatus[key];
+    savePreferences({ ...current, playStatus: nextStatus });
+  }
+
   function visiblePlays() {
     const query = searchText.trim().toLowerCase();
+    const prefs = preferences();
+    const bookmarkIds = new Set(prefs.bookmarks);
+    const favoriteIds = new Set(prefs.favorites);
     return allPlays.filter((play) => {
+      const id = String(play.id);
+      if (preferenceView === 'bookmarks' && !bookmarkIds.has(id)) return false;
+      if (preferenceView === 'favorites' && !favoriteIds.has(id)) return false;
+      if (preferenceView === 'played' && prefs.playStatus[id] !== 'played') return false;
+      if (preferenceView === 'skipped' && prefs.playStatus[id] !== 'skipped') return false;
       const categories = categoryParts(play.category);
       if (categoryFilter && !categories.includes(categoryFilter)) return false;
+      if (authorFilter && displayText(play.authorName) !== authorFilter) return false;
       if (!query) return true;
       return [play.title, play.authorName, categories.join(' '), play.summary, play.contentPreview]
         .some((value) => String(value || '').toLowerCase().includes(query));
@@ -450,6 +568,10 @@
 
   function categories() {
     return [...new Set(allPlays.flatMap((play) => categoryParts(play.category)))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+  }
+
+  function authors() {
+    return [...new Set(allPlays.map((play) => displayText(play.authorName)).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
   }
 
   function hasPendingUpdate() {
@@ -495,32 +617,79 @@
     return summary;
   }
 
+  function iconButton(action, iconClass, label, active = false, playId = '') {
+    const attrs = {
+      class: `xjc-icon-button${active ? ' is-active' : ''}`,
+      type: 'button',
+      'data-action': action,
+      'aria-label': label,
+      title: label,
+    };
+    if (playId) attrs['data-play-id'] = playId;
+    return html('button', attrs, [html('span', { class: `fa-solid ${iconClass}`, 'aria-hidden': 'true' })]);
+  }
+
+  function pagerNode(totalPages, itemCount) {
+    if (!itemCount) return null;
+    const pageOptions = [10, 20, 30, 50, 100].map((size) => html('option', { value: size, selected: size === pageSize, text: String(size) }));
+    return html('div', { class: 'xjc-pager' }, [
+      html('div', { class: 'xjc-pager-pages' }, [
+        html('button', { type: 'button', 'data-action': 'first-page', disabled: currentPage <= 1, 'aria-label': '第一页', title: '第一页', text: '≪' }),
+        html('button', { type: 'button', 'data-action': 'previous-page', disabled: currentPage <= 1, 'aria-label': '上一页', title: '上一页', text: '‹' }),
+        html('span', { class: 'xjc-pager-status', text: `${currentPage} / ${totalPages}` }),
+        html('button', { type: 'button', 'data-action': 'next-page', disabled: currentPage >= totalPages, 'aria-label': '下一页', title: '下一页', text: '›' }),
+        html('button', { type: 'button', 'data-action': 'last-page', disabled: currentPage >= totalPages, 'aria-label': '最后一页', title: '最后一页', text: '≫' }),
+      ]),
+      html('div', { class: 'xjc-pager-tools' }, [
+        html('label', { class: 'xjc-pager-size' }, [
+          html('span', { text: '每页' }),
+          html('select', { 'data-page-size': '', 'aria-label': '每页显示数量' }, pageOptions),
+        ]),
+        html('label', { class: 'xjc-pager-jump' }, [
+          html('span', { text: '跳至' }),
+          html('input', { type: 'number', min: 1, max: totalPages, inputmode: 'numeric', value: pageInput, 'data-page-input': '', 'aria-label': '跳转页码', placeholder: String(currentPage) }),
+          html('button', { type: 'button', 'data-action': 'jump-page', text: '前往' }),
+        ]),
+      ]),
+    ]);
+  }
+
   function renderList() {
     const list = panel?.querySelector('[data-list]');
     if (!list) return;
     const items = visiblePlays();
-    const pageSize = 30;
     const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
-    currentPage = Math.min(currentPage, totalPages);
+    currentPage = Math.max(1, Math.min(currentPage, totalPages));
     const pageItems = items.slice((currentPage - 1) * pageSize, currentPage * pageSize);
-    list.replaceChildren(...pageItems.flatMap((play) => {
-      const card = html('button', { class: 'xjc-card', type: 'button', 'data-play-id': play.id }, [
+    const rows = pageItems.map((play) => {
+      const id = String(play.id);
+      const main = html('button', { class: 'xjc-card', type: 'button', 'data-play-id': id }, [
         html('strong', { text: displayText(play.title, `未命名${DISPLAY_NAME}`) }),
         html('span', { text: authorCategoryText(play) }),
       ]);
       const summary = listSummary(play);
-      if (summary !== '暂无简介') card.append(html('small', { text: summary }));
-      return [card];
-    }));
+      if (summary !== '暂无简介') main.append(html('small', { text: summary }));
+      const status = getPlayStatus(id);
+      return html('article', { class: 'xjc-card-wrap' }, [
+        main,
+        html('div', { class: 'xjc-card-actions' }, [
+          iconButton('toggle-bookmark', 'fa-bookmark', isPreferenceMarked('bookmarks', id) ? '取消书签' : '添加书签', isPreferenceMarked('bookmarks', id), id),
+          iconButton('toggle-favorite', 'fa-star', isPreferenceMarked('favorites', id) ? '取消收藏' : '添加收藏', isPreferenceMarked('favorites', id), id),
+          iconButton('mark-played', 'fa-circle-check', status === 'played' ? '取消已玩过' : '标记为已玩过', status === 'played', id),
+          iconButton('mark-skipped', 'fa-forward', status === 'skipped' ? '取消跳过' : '标记为跳过', status === 'skipped', id),
+        ]),
+      ]);
+    });
+    list.replaceChildren(...rows);
     if (!pageItems.length) list.append(html('p', { class: 'xjc-muted', text: '暂无内容' }));
-    if (totalPages > 1) list.append(html('div', { class: 'xjc-pager' }, [
-      html('button', { type: 'button', 'data-action': 'previous-page', disabled: currentPage === 1, text: '‹' }),
-      html('span', { text: `${currentPage} / ${totalPages}` }),
-      html('button', { type: 'button', 'data-action': 'next-page', disabled: currentPage === totalPages, text: '›' }),
-    ]));
+    const pager = pagerNode(totalPages, items.length);
+    if (pager) list.append(pager);
   }
   function clearSession() {
     sessionGeneration += 1;
+    abortDownload();
+    loading = false;
+    syncing = false;
     const previousScope = bundleScope();
     clearContentCache(previousScope);
     storage.removeItem(TOKEN_KEY);
@@ -576,15 +745,18 @@
       if (!fallbackPath) throw new Error('当前环境不支持压缩数据包。');
       return fetchStaticJson(fallbackPath, '', '', { ...options, signal: options.signal });
     }
+    setDownloadProgress({ phase: 'decompressing', label: '正在解压数据包…' });
     const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
-    return JSON.parse(await new Response(stream).text());
+    const text = await new Response(stream).text();
+    setDownloadProgress({ phase: 'parsing', label: '正在解析数据包…' });
+    return JSON.parse(text);
   }
 
   async function fetchBundleEntry(entry, options = {}) {
     if (!entry?.url) throw new Error('数据包地址缺失。');
     const bundle = await fetchStaticJson(entry.url, entry.plainUrl, entry.sha256, { totalBytes: entry.compressedBytes, signal: options.signal, headersTimeout: options.headersTimeout, idleTimeout: options.idleTimeout, onProgress: options.onProgress });
     if (!bundle || Number(bundle.schemaVersion) !== 1 || String(bundle.worldId) !== String(world()?.id ?? world()?.name ?? '') || String(bundle.bundleVersion) !== String(entry.version) || !Array.isArray(bundle.items)) throw new Error('数据包格式或世界不匹配。');
-    return { ...bundle, items: normalizePlayList(bundle.items) };
+    return { ...bundle, items: normalizePlayList(bundle) };
   }
 
   async function fetchBundleSnapshot(fromVersion = '', options = {}) {
@@ -634,7 +806,13 @@
       const byId = new Map(baseItems.map((play) => [String(play.id), play]));
       patch.deleted.forEach((id) => byId.delete(String(id)));
       [...patch.added, ...patch.updated].forEach((play) => byId.set(String(play.id), play));
-      snapshot = { schemaVersion: 1, bundleVersion: patch.toVersion, worldId: Number(worldId), items: normalizePlayList([...byId.values()]) };
+      snapshot = {
+        schemaVersion: 1,
+        bundleVersion: patch.toVersion,
+        worldId: Number(worldId),
+        continuationsIncluded: patch.continuationsIncluded === true,
+        items: normalizePlayList({ continuationsIncluded: patch.continuationsIncluded === true, items: [...byId.values()] }),
+      };
     }
     if (!snapshot || snapshot.items.length !== Number(entry.recordCount)) return fetchBundleEntry(entry);
     return snapshot;
@@ -728,7 +906,7 @@
     sessionGeneration += 1;
     const generation = sessionGeneration;
     const scope = cacheKey();
-    panel.dataset.loaded = '';
+    if (!allPlays.length) panel.dataset.loaded = '';
     render();
     try {
       const bundle = await fetchBundleSnapshot(mode === 'delta' ? cacheVersion : '', {
@@ -743,23 +921,32 @@
       cacheVersion = String(bundle.bundleVersion || '');
       cacheScope = scope;
       cacheBundleComplete = true;
-      const saved = await writeCache(allPlays, cacheVersion, true);
-      if (generation !== sessionGeneration || scope !== cacheKey() || disposed || !panel?.isConnected) return;
-      if (saved === false) throw new Error('缓存保存失败，本次内容仅暂存于当前会话。');
       clearPending(scope);
       panel.dataset.loaded = '1';
       panel.dataset.items = '1';
+      loading = false;
+      downloadStatus = 'saving';
+      render();
+      setDownloadProgress({ phase: 'saving', label: '数据已可用，正在保存本地缓存…' });
+      await nextPaint();
+      const saved = await writeCache(allPlays, cacheVersion, true);
+      if (generation !== sessionGeneration || scope !== cacheKey() || disposed || !panel?.isConnected) return;
+      const doneLabel = saved === false
+        ? (mode === 'delta' ? '增量数据包已下载，本次可用，但本地缓存保存失败。' : '全量数据包已下载，本次可用，但本地缓存保存失败。')
+        : (mode === 'delta' ? '增量数据包已下载并保存。' : '全量数据包已下载并保存。');
       downloadStatus = 'complete';
-      message(mode === 'delta' ? '增量数据包已下载并保存。' : '全量数据包已下载并保存。', 'info');
-      setDownloadProgress({ phase: 'complete', label: mode === 'delta' ? '增量数据包已下载并保存。' : '全量数据包已下载并保存。' });
+      message(doneLabel, 'info');
+      setDownloadProgress({ phase: 'complete', label: doneLabel });
     } catch (error) {
       downloadStatus = error?.name === 'AbortError' ? 'idle' : 'error';
       message(error.message || '数据包下载失败。', 'error');
     } finally {
       if (activeDownloadController === controller) activeDownloadController = null;
+      if (generation === sessionGeneration) {
+        loading = false;
+        syncing = false;
+      }
       if (generation !== sessionGeneration || disposed || !panel?.isConnected) return;
-      loading = false;
-      syncing = false;
       render();
     }
   }
@@ -769,14 +956,51 @@
     const scope = bundleScope();
     sessionGeneration += 1;
     abortDownload();
+    loading = false;
+    syncing = false;
     clearContentCache(scope);
     currentPlay = null;
     detailLoading = false;
     detailError = '';
+    clearDownloadProgress();
+    downloadStatus = 'idle';
     panel.dataset.loaded = '';
     panel.dataset.items = '';
     message('本地缓存已删除。', 'info');
     render();
+  }
+
+  async function pickRandomAndOpen(mode) {
+    const candidates = visiblePlays();
+    if (!candidates.length) {
+      message('暂无可抽取的小剧场。', 'info');
+      return;
+    }
+    let pool = candidates;
+    if (mode === 'unique') {
+      const seenKey = `${CACHE_PREFIX}random:${encodeURIComponent(bundleScope())}`;
+      let seen = [];
+      try { seen = JSON.parse(storage.getItem(seenKey) || '[]'); } catch { seen = []; }
+      if (!Array.isArray(seen)) seen = [];
+      pool = candidates.filter((item) => !seen.includes(String(item.id)));
+      if (!pool.length) {
+        seen = [];
+        pool = candidates;
+      }
+      const picked = pool[Math.floor(Math.random() * pool.length)];
+      seen.push(String(picked.id));
+      try { storage.setItem(seenKey, JSON.stringify(seen)); } catch { /* unique history is best effort */ }
+      randomResult = picked;
+    } else {
+      randomResult = candidates[Math.floor(Math.random() * candidates.length)];
+    }
+    const picked = randomResult;
+    randomOpen = false;
+    experimentalOpen = false;
+    await openPlay(String(picked.id), {
+      parentView: 'random',
+      snapshotIds: candidates.map((item) => String(item.id)),
+    });
   }
 
   function renderRandom() {
@@ -786,13 +1010,13 @@
         html('button', { class: 'xjc-icon-button xjc-back-button', type: 'button', 'data-action': 'close-random', 'aria-label': '返回', title: '返回' }, [html('span', { class: 'fa-solid fa-chevron-left', 'aria-hidden': 'true' })]),
         html('h2', { text: '随机抽取小剧场' }),
       ]),
+      html('p', { class: 'xjc-muted', text: candidates.length ? '选择抽取模式后会立即打开抽到的小剧场详情。' : '暂无可抽取内容，请先下载或更新数据包。' }),
       html('div', { class: 'xjc-random-modes' }, [
         html('button', { type: 'button', class: randomMode === 'repeatable' ? 'xjc-primary' : '', 'data-action': 'random-mode-repeatable', text: '完全随机' }),
         html('button', { type: 'button', class: randomMode === 'unique' ? 'xjc-primary' : '', 'data-action': 'random-mode-unique', text: '不重复随机' }),
       ]),
-      randomResult ? html('button', { class: 'xjc-card xjc-random-result', type: 'button', 'data-play-id': randomResult.id }, [html('strong', { text: displayText(randomResult.title, `未命名${DISPLAY_NAME}`) }), html('span', { text: authorCategoryText(randomResult) })]) : null,
-      html('button', { class: 'xjc-primary', type: 'button', 'data-action': 'pick-random', disabled: !candidates.length, text: candidates.length ? '抽取一篇' : '暂无可抽取内容' }),
       randomMode === 'unique' ? html('button', { type: 'button', 'data-action': 'clear-random-seen', text: '重新开始不重复随机' }) : null,
+      html('div', { class: 'xjc-message', role: 'status' }),
     ].filter(Boolean));
   }
 
@@ -808,8 +1032,18 @@
         html('button', { type: 'button', 'data-action': 'download-delta', text: '下载增量包' }),
         html('button', { type: 'button', class: 'xjc-danger-button', 'data-action': 'delete-cache', text: '删除当前插件的本地缓存' }),
       ]),
-      loading ? progressNode() : null,
-      html('div', { class: 'xjc-message', role: 'status', text: downloadStatus === 'complete' ? (downloadProgress.label || '数据包已下载并保存。') : downloadStatus === 'error' ? '数据包下载失败，请检查网络后重试。' : '' }),
+      (loading || downloadStatus === 'running') ? progressNode() : null,
+      html('div', {
+        class: 'xjc-message',
+        role: 'status',
+        text: downloadStatus === 'complete'
+          ? (downloadProgress.label || '数据包已下载并保存。')
+          : downloadStatus === 'saving'
+            ? (downloadProgress.label || '数据已可用，正在保存本地缓存…')
+            : downloadStatus === 'error'
+              ? '数据包下载失败，请检查网络后重试。'
+              : '',
+      }),
       downloadStatus === 'error' ? html('button', { type: 'button', 'data-action': 'download-retry', class: 'xjc-primary', text: '重试下载' }) : null,
     ].filter(Boolean));
   }
@@ -824,6 +1058,9 @@
     if (progress.phase === 'checking') return '正在检查小剧场数据更新…';
     if (progress.phase === 'fallback') return '完整数据包下载失败，正在使用接口回退…';
     if (progress.phase === 'validating') return '正在校验并解压数据包…';
+    if (progress.phase === 'decompressing') return '正在解压数据包…';
+    if (progress.phase === 'parsing') return '正在解析数据包…';
+    if (progress.phase === 'saving') return progress.label || '正在保存本地缓存…';
     return progress.label || '正在准备小剧场数据…';
   }
 
@@ -834,7 +1071,8 @@
   }
 
   function message(text, kind = 'info') {
-    const node = root?.querySelector('.xjc-message');
+    const nodes = root?.querySelectorAll('.xjc-message');
+    const node = nodes?.[nodes.length - 1] || root?.querySelector('.xjc-message');
     if (!node) return;
     node.textContent = text || '';
     node.dataset.kind = kind;
@@ -894,6 +1132,9 @@
   function closePanel(fromPopState = false) {
     const depth = Number(detailHistoryActive) + Number(childHistoryActive) + Number(panelHistoryActive);
     sessionGeneration += 1;
+    abortDownload();
+    loading = false;
+    syncing = false;
     resetDetailState();
     experimentalOpen = false;
     randomOpen = false;
@@ -983,9 +1224,27 @@
       renderRandom();
       return;
     }
+    const viewButton = (view, icon, label) => {
+      const active = preferenceView === view;
+      return html('button', {
+        class: `xjc-icon-button xjc-preference-button${active ? ' is-active' : ''}`,
+        type: 'button',
+        'data-action': 'preference-view',
+        'data-view': view,
+        'aria-label': label,
+        'aria-pressed': String(active),
+        title: label,
+      }, [html('span', { class: `fa-solid ${icon}`, 'aria-hidden': 'true' })]);
+    };
     const title = html('div', { class: 'xjc-header' }, [
-      html('strong', { text: DISPLAY_NAME }),
-        html('span', { class: 'xjc-world', text: displayText(world()?.name) }),
+      token() && !currentPlay && !detailLoading && !detailError ? html('div', { class: 'xjc-preference-nav' }, [
+        viewButton('bookmarks', 'fa-bookmark', '书签列表'),
+        viewButton('favorites', 'fa-star', '收藏列表'),
+        viewButton('played', 'fa-circle-check', '已玩过列表'),
+        viewButton('skipped', 'fa-forward', '已跳过列表'),
+        viewButton('all', 'fa-list', '全部小剧场'),
+      ]) : null,
+      html('span', { class: 'xjc-world', text: displayText(world()?.name) }),
       displayText(username()) ? html('span', { class: 'xjc-user', text: displayText(username()), title: displayText(username()) }) : null,
       token() ? html('button', { class: 'xjc-icon-button', type: 'button', 'data-action': 'logout', 'aria-label': '切换账号', title: '切换账号' }, [html('span', { class: 'fa-solid fa-right-from-bracket', 'aria-hidden': 'true' })]) : null,
       token() ? html('button', { class: 'xjc-icon-button xjc-experimental-button', type: 'button', 'data-action': 'open-experimental', 'aria-label': '实验功能', title: '实验功能' }, [html('span', { class: 'fa-solid fa-flask', 'aria-hidden': 'true' })]) : null,
@@ -1038,16 +1297,42 @@
     else {
       searchDraft = searchText;
       categoryDraft = categoryFilter;
-      const categoryOptions = [html('option', { value: '', text: '全部分类' }), ...categories().map((category) => html('option', { value: category, text: category }))];
-      const toolbar = html('form', { class: 'xjc-toolbar', 'data-form': 'search' }, [
+      authorDraft = authorFilter;
+      const categoryOptions = [
+        html('option', { value: '', selected: !categoryDraft, text: '全部分类' }),
+        ...categories().map((category) => html('option', { value: category, text: category })),
+      ];
+      const authorOptions = [
+        html('option', { value: '', selected: !authorDraft, text: '全部作者' }),
+        ...authors().map((author) => html('option', { value: author, text: author })),
+      ];
+      const searchField = html('div', { class: 'xjc-search-field' }, [
         html('input', { name: 'search', value: searchDraft, placeholder: '搜索标题、作者或分类', 'aria-label': '搜索小剧场' }),
         searchDraft ? html('button', { class: 'xjc-search-clear', type: 'button', 'data-action': 'clear-search', 'aria-label': '清空搜索', title: '清空搜索', text: '×' }) : null,
-        html('select', { name: 'category', value: categoryDraft, 'aria-label': '按分类筛选' }, categoryOptions),
-        html('button', { class: 'xjc-icon-button xjc-search-button', type: 'submit', 'aria-label': '搜索', title: '搜索' }, [html('span', { class: 'fa-solid fa-magnifying-glass', 'aria-hidden': 'true' })]),
       ]);
-      toolbar.querySelector('select').value = categoryDraft;
+      const toolbar = html('form', { class: 'xjc-toolbar', 'data-form': 'search' }, [
+        searchField,
+        html('button', { class: 'xjc-icon-button xjc-search-button', type: 'submit', 'aria-label': '搜索', title: '搜索' }, [html('span', { class: 'fa-solid fa-magnifying-glass', 'aria-hidden': 'true' })]),
+        html('select', { name: 'category', 'aria-label': '按分类筛选' }, categoryOptions),
+        html('select', { name: 'author', 'aria-label': '按作者筛选' }, authorOptions),
+      ]);
+      toolbar.querySelector('select[name="category"]').value = categoryDraft;
+      toolbar.querySelector('select[name="author"]').value = authorDraft;
       panel.append(toolbar);
-      if (categoryFilter) panel.append(html('div', { class: 'xjc-active-category', text: `当前分类：${categoryFilter}` }));
+      const filterLabels = [];
+      if (preferenceView === 'bookmarks') filterLabels.push('书签');
+      if (preferenceView === 'favorites') filterLabels.push('收藏');
+      if (preferenceView === 'played') filterLabels.push('已玩过');
+      if (preferenceView === 'skipped') filterLabels.push('已跳过');
+      if (categoryFilter) filterLabels.push(`分类：${categoryFilter}`);
+      if (authorFilter) filterLabels.push(`作者：${authorFilter}`);
+      if (searchText) filterLabels.push(`搜索：${searchText}`);
+      if (filterLabels.length) {
+        panel.append(html('div', { class: 'xjc-active-filters' }, [
+          html('span', { text: `当前筛选：${filterLabels.join(' · ')}` }),
+          html('button', { class: 'xjc-clear-filters', type: 'button', 'data-action': 'clear-filters', text: '清除筛选' }),
+        ]));
+      }
       panel.append(html('div', { class: 'xjc-message', role: 'status' }), html('div', { class: 'xjc-list', 'data-list': '' }));
       if (loading) panel.querySelector('[data-list]').append(progressNode());
       else if (!panel.dataset.loaded) panel.querySelector('[data-list]').append(progressNode());
@@ -1090,6 +1375,18 @@
         panel.append(html('section', { class: 'xjc-continuation' }, children));
       });
     }
+    const playId = String(play.id);
+    const status = getPlayStatus(playId);
+    panel.append(html('div', { class: 'xjc-detail-preferences' }, [
+      iconButton('toggle-bookmark', 'fa-bookmark', isPreferenceMarked('bookmarks', playId) ? '取消书签' : '添加书签', isPreferenceMarked('bookmarks', playId), playId),
+      iconButton('toggle-favorite', 'fa-star', isPreferenceMarked('favorites', playId) ? '取消收藏' : '添加收藏', isPreferenceMarked('favorites', playId), playId),
+      iconButton('mark-played', 'fa-circle-check', status === 'played' ? '取消已玩过' : '标记为已玩过', status === 'played', playId),
+      iconButton('mark-skipped', 'fa-forward', status === 'skipped' ? '取消跳过' : '标记为跳过', status === 'skipped', playId),
+      html('button', { class: 'xjc-clear-status', type: 'button', 'data-action': 'clear-play-status', disabled: !status, 'aria-label': '清除游玩标记', title: '清除游玩标记' }, [
+        html('span', { class: 'fa-solid fa-eraser', 'aria-hidden': 'true' }),
+        html('span', { text: '清除标记' }),
+      ]),
+    ]));
     panel.append(html('div', { class: 'xjc-actions' }, [
       html('button', { type: 'button', 'data-action': 'copy', text: '复制' }),
       html('button', { class: 'xjc-primary', type: 'button', 'data-action': 'fill', text: '填入' }),
@@ -1099,9 +1396,13 @@
         html('button', { type: 'button', 'data-action': 'next-detail', disabled: nextDisabled, 'aria-label': '下一条', title: '下一条' }, [html('span', { class: 'fa-solid fa-chevron-right', 'aria-hidden': 'true' })]),
       ]),
       html('button', { class: 'xjc-primary xjc-send-button', type: 'button', 'data-action': 'send', text: '发送' }),
-    ]),
-    detailError && content ? html('div', { class: 'xjc-message', role: 'status', 'data-kind': 'info', text: detailError }) : null,
-    html('div', { class: 'xjc-message', role: 'status' }));
+    ]));
+    const detailMessages = [];
+    if (detailError && content) {
+      detailMessages.push(html('div', { class: 'xjc-message', role: 'status', 'data-kind': 'info', text: detailError }));
+    }
+    detailMessages.push(html('div', { class: 'xjc-message', role: 'status' }));
+    panel.append(...detailMessages);
   }
 
   async function loadPlays(force = false) {
@@ -1112,14 +1413,14 @@
     let cached = readCache();
     let durable = null;
     try {
-      durable = await readBundleDb(cacheKey());
+      durable = await withTimeout(readBundleDb(cacheKey()), 2500, '读取本地缓存超时');
       if (!validCacheRecord(durable, cacheKey())) durable = null;
       if (durable && (!cached || Number(durable.fetchedAt || 0) >= Number(cached.fetchedAt || 0))) cached = durable;
       else if (cached && !durable) void writeBundleDb({ ...cached, schemaVersion: CACHE_SCHEMA_VERSION, scope: cacheKey() }, cacheKey()).catch(() => undefined);
     } catch { /* localStorage cache remains the fallback */ }
     if (!stillCurrent()) return;
     if (!force && cached && isCompleteBundleRecord(cached)) {
-      allPlays = cached.items;
+      allPlays = normalizePlayList(cached.items);
       cacheBundleComplete = true;
       cacheVersion = cached.version || '';
       cacheScope = cacheKey();
@@ -1144,7 +1445,7 @@
       cached = readCache();
     }
     if (!force && cached && isCompleteBundleRecord(cached)) {
-      allPlays = cached.items;
+      allPlays = normalizePlayList(cached.items);
       cacheBundleComplete = true;
       cacheVersion = cached.version || '';
       cacheScope = cacheKey();
@@ -1167,6 +1468,7 @@
     const generation = sessionGeneration;
     const scope = cacheKey();
     let fallbackMessage = '';
+    let saveWarning = '';
     if (!background) {
       panel.dataset.loaded = '';
       render();
@@ -1210,9 +1512,19 @@
         cacheBundleComplete = true;
         allPlays = nextPlays;
         cacheVersion = nextVersion;
+        cacheScope = scope;
+        clearPending(scope);
+        panel.dataset.loaded = '1';
+        panel.dataset.items = '1';
+        loading = false;
+        render();
+        await nextPaint();
         const saved = await writeCache(allPlays, cacheVersion, true);
         if (generation !== sessionGeneration || scope !== cacheKey() || disposed || !panel?.isConnected) return;
-        if (!saved) message('缓存保存失败，本次内容仅暂存于当前会话。', 'error');
+        if (!saved) {
+          saveWarning = '缓存保存失败，本次内容仅暂存于当前会话。';
+          message(saveWarning, 'error');
+        }
         if (bundleError) message('已使用接口回退，完整数据包未下载成功。', 'info');
         setDownloadProgress({ phase: bundleError ? 'fallback' : 'complete', label: bundleError ? '已使用接口回退，完整数据包未下载成功。' : '数据包已下载并保存。' });
       } else if (hasPlayChanges(allPlays, nextPlays)) {
@@ -1242,6 +1554,7 @@
       const completedPhase = downloadProgress.phase;
       render();
       if (fallbackMessage) message(fallbackMessage, 'info');
+      if (saveWarning) message(saveWarning, 'error');
       if (completedPhase !== 'fallback') clearDownloadProgress();
     }
   }
@@ -1253,7 +1566,9 @@
     const requestGeneration = ++detailRequestGeneration;
     const list = panel?.querySelector('[data-list]');
     listScrollTop = list?.scrollTop || 0;
-    listSnapshotIds = visiblePlays().map((item) => String(item.id));
+    listSnapshotIds = Array.isArray(options.snapshotIds)
+      ? options.snapshotIds.map((item) => String(item))
+      : visiblePlays().map((item) => String(item.id));
     const cached = allPlays.find((item) => String(item.id) === String(id));
     if (pushHistory && !detailHistoryActive) {
       pushViewHistory('detail', { parentView });
@@ -1264,23 +1579,34 @@
     detailLoading = !currentPlay;
     detailError = '';
     render();
+    let detailChanged = false;
     try {
-      if (!currentPlay) currentPlay = normalizePlay(await api.play(id));
+      if (!currentPlay) {
+        currentPlay = normalizePlay(await api.play(id));
+        detailChanged = true;
+      }
       if (requestGeneration !== detailRequestGeneration || disposed || !panel?.isConnected || String(currentPlay?.id) !== String(id)) return;
-      if (!Array.isArray(currentPlay.continuations) || currentPlay.continuationsComplete === false) {
+      const continuationsIncluded = currentPlay.continuationsIncluded === true || currentPlay.continuationsComplete === true;
+      if (!continuationsIncluded) {
         try {
           const continuationData = await api.continuations(id, 'asc');
           detailContinuations = normalizeContinuations(continuationData);
-          currentPlay = { ...currentPlay, continuations: detailContinuations, continuationsComplete: true };
+          currentPlay = {
+            ...currentPlay,
+            continuations: detailContinuations,
+            continuationsIncluded: true,
+            continuationsComplete: true,
+          };
+          detailChanged = true;
         } catch (error) {
           detailError = currentPlay.content ? '正文来自缓存，续写暂不可用。' : (error.message || '详情加载失败');
         }
       } else {
         detailContinuations = currentPlay.continuations;
       }
-      if (currentPlay?.content) {
+      if (currentPlay?.content && detailChanged) {
         allPlays = allPlays.map((item) => String(item.id) === String(id) ? { ...item, ...currentPlay, continuations: detailContinuations } : item);
-        await writeCache(allPlays, cacheVersion, cacheBundleComplete);
+        void writeCache(allPlays, cacheVersion, cacheBundleComplete);
       }
     } catch (error) {
       if (requestGeneration === detailRequestGeneration) detailError = error.message || '详情加载失败';
@@ -1347,7 +1673,47 @@
     try {
       if (action === 'close') closePanel();
       else if (action === 'apply-updates') await mergePendingPlays();
-      else if (action === 'clear-search') { searchDraft = ''; searchText = ''; currentPage = 1; render(); }
+      else if (action === 'clear-search') { searchDraft = ''; searchText = ''; currentPage = 1; pageInput = ''; render(); }
+      else if (action === 'clear-filters') {
+        preferenceView = 'all';
+        searchDraft = '';
+        searchText = '';
+        categoryDraft = '';
+        categoryFilter = '';
+        authorDraft = '';
+        authorFilter = '';
+        currentPage = 1;
+        pageInput = '';
+        render();
+      }
+      else if (action === 'preference-view') {
+        const view = button.dataset.view || 'all';
+        preferenceView = view === 'all' || preferenceView === view ? 'all' : view;
+        currentPage = 1;
+        pageInput = '';
+        render();
+      }
+      else if (action === 'toggle-bookmark' || action === 'toggle-favorite') {
+        const id = button.dataset.playId || currentPlay?.id || '';
+        const listName = action === 'toggle-bookmark' ? 'bookmarks' : 'favorites';
+        const added = togglePreferenceMark(listName, id);
+        render();
+        message(`${added ? '已添加' : '已取消'}${listName === 'bookmarks' ? '书签' : '收藏'}`, 'info');
+      }
+      else if (action === 'mark-played' || action === 'mark-skipped') {
+        const id = button.dataset.playId || currentPlay?.id || '';
+        const status = action === 'mark-played' ? 'played' : 'skipped';
+        const nextStatus = getPlayStatus(id) === status ? '' : status;
+        setPlayStatus(id, nextStatus);
+        render();
+        message(nextStatus ? `已标记为${nextStatus === 'played' ? '已玩过' : '跳过'}` : '已取消游玩标记', 'info');
+      }
+      else if (action === 'clear-play-status') {
+        const id = button.dataset.playId || currentPlay?.id || '';
+        setPlayStatus(id, '');
+        render();
+        message('已清除游玩标记', 'info');
+      }
       else if (action === 'open-experimental') openChildView('experimental');
       else if (action === 'open-random') openChildView('random');
       else if (action === 'close-random' || action === 'close-experimental') {
@@ -1359,26 +1725,10 @@
           render();
         }
       }
-      else if (action === 'random-mode-repeatable' || action === 'random-mode-unique') { randomMode = action.endsWith('unique') ? 'unique' : 'repeatable'; randomResult = null; render(); }
-      else if (action === 'pick-random') {
-        const candidates = visiblePlays();
-        if (candidates.length) {
-          let pool = candidates;
-          if (randomMode === 'unique') {
-            const seenKey = `${CACHE_PREFIX}random:${encodeURIComponent(bundleScope())}`;
-            let seen = [];
-            try { seen = JSON.parse(storage.getItem(seenKey) || '[]'); } catch { seen = []; }
-            pool = candidates.filter((item) => !seen.includes(String(item.id)));
-            if (!pool.length) { storage.removeItem(seenKey); pool = candidates; seen = []; }
-            const picked = pool[Math.floor(Math.random() * pool.length)];
-            seen.push(String(picked.id));
-            storage.setItem(seenKey, JSON.stringify(seen));
-            randomResult = picked;
-          } else {
-            randomResult = candidates[Math.floor(Math.random() * candidates.length)];
-          }
-          render();
-        }
+      else if (action === 'random-mode-repeatable' || action === 'random-mode-unique') {
+        randomMode = action.endsWith('unique') ? 'unique' : 'repeatable';
+        randomResult = null;
+        await pickRandomAndOpen(randomMode);
       }
       else if (action === 'clear-random-seen') { storage.removeItem(`${CACHE_PREFIX}random:${encodeURIComponent(bundleScope())}`); randomResult = null; render(); }
       else if (action === 'close-experimental') { experimentalOpen = false; render(); }
@@ -1389,7 +1739,13 @@
       else if (action === 'previous-detail' || action === 'next-detail') {
         const index = listSnapshotIds.indexOf(String(currentPlay?.id));
         const nextIndex = index + (action === 'next-detail' ? 1 : -1);
-        if (nextIndex >= 0 && nextIndex < listSnapshotIds.length) await openPlay(listSnapshotIds[nextIndex], { pushHistory: false });
+        if (nextIndex >= 0 && nextIndex < listSnapshotIds.length) {
+          await openPlay(listSnapshotIds[nextIndex], {
+            pushHistory: false,
+            parentView: detailParentView,
+            snapshotIds: listSnapshotIds,
+          });
+        }
       }
       else if (action === 'back') {
         if (detailHistoryActive) history.back();
@@ -1397,20 +1753,26 @@
         else restoreParentView();
       }
       else if (action === 'logout') { await api.logout(); clearSession(); currentPlay = null; detailLoading = false; detailError = ''; panel.dataset.loaded = ''; render(); }
-      else if (action === 'previous-page' || action === 'next-page') {
-        currentPage += action === 'next-page' ? 1 : -1;
+      else if (action === 'first-page' || action === 'previous-page' || action === 'next-page' || action === 'last-page') {
+        const totalPages = Math.max(1, Math.ceil(visiblePlays().length / pageSize));
+        if (action === 'first-page') currentPage = 1;
+        else if (action === 'last-page') currentPage = totalPages;
+        else currentPage += action === 'next-page' ? 1 : -1;
+        currentPage = Math.max(1, Math.min(currentPage, totalPages));
+        pageInput = '';
         render();
       }
-      else if (button.dataset.playId) {
-        if (randomOpen && randomResult) {
-          const result = randomResult;
-          randomResult = null;
-          randomOpen = false;
-          experimentalOpen = false;
-          await openPlay(button.dataset.playId, { parentView: 'random' });
-          randomResult = result;
-        } else await openPlay(button.dataset.playId);
+      else if (action === 'jump-page') {
+        const input = panel?.querySelector('[data-page-input]');
+        const totalPages = Math.max(1, Math.ceil(visiblePlays().length / pageSize));
+        const requested = Number.parseInt(pageInput || input?.value || '', 10);
+        if (Number.isFinite(requested)) {
+          currentPage = Math.max(1, Math.min(requested, totalPages));
+          pageInput = '';
+          render();
+        }
       }
+      else if (button.dataset.playId) await openPlay(button.dataset.playId);
       else if (action === 'copy') { await navigator.clipboard.writeText(currentPlay.content || currentPlay.contentPreview || ''); message('已复制'); }
       else if (action === 'fill') { fill(currentPlay.content || currentPlay.contentPreview || ''); message('已填入聊天输入框'); }
       else if (action === 'send' && !sendBusy) { sendBusy = true; button.disabled = true; await send(currentPlay.content || currentPlay.contentPreview || ''); message('已发送'); button.disabled = false; sendBusy = false; }
@@ -1436,21 +1798,49 @@
         loadPlays(true);
       }).catch((error) => { message(error.message, 'error'); submit.disabled = false; });
     } else if (form.dataset.form === 'search') {
-      searchText = String(new FormData(form).get('search') || '').trim();
-      categoryFilter = String(new FormData(form).get('category') || '').trim();
+      const data = new FormData(form);
+      searchText = String(data.get('search') || '').trim();
+      categoryFilter = String(data.get('category') || '').trim();
+      authorFilter = String(data.get('author') || '').trim();
       searchDraft = searchText;
       categoryDraft = categoryFilter;
+      authorDraft = authorFilter;
       currentPage = 1;
+      pageInput = '';
       render();
     }
   }
 
   function handlePanelInput(event) {
-    if (event.target.matches?.('[data-form="search"] input')) searchDraft = event.target.value;
+    if (event.target.matches?.('[data-page-input]')) pageInput = event.target.value;
+    else if (event.target.matches?.('[data-form="search"] input')) searchDraft = event.target.value;
   }
 
   function handlePanelChange(event) {
-    if (event.target.matches?.('[data-form="search"] select')) categoryDraft = event.target.value.trim();
+    if (event.target.matches?.('[data-page-size]')) {
+      const nextSize = Number(event.target.value);
+      if ([10, 20, 30, 50, 100].includes(nextSize)) {
+        pageSize = nextSize;
+        currentPage = 1;
+        pageInput = '';
+        render();
+      }
+      return;
+    }
+    if (event.target.matches?.('[data-form="search"] select')) {
+      const form = event.target.closest('form');
+      if (!form) return;
+      const data = new FormData(form);
+      searchText = String(data.get('search') || '').trim();
+      categoryFilter = String(data.get('category') || '').trim();
+      authorFilter = String(data.get('author') || '').trim();
+      searchDraft = searchText;
+      categoryDraft = categoryFilter;
+      authorDraft = authorFilter;
+      currentPage = 1;
+      pageInput = '';
+      render();
+    }
   }
 
   function renderSettings() {
@@ -1686,6 +2076,8 @@
     childHistoryActive = false;
     historyTransitionPending = false;
     detailParentView = 'browser';
+    loading = false;
+    syncing = false;
   }
 
   window.XJCChajian = { init, dispose };
