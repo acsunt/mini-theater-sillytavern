@@ -272,19 +272,39 @@ test('detail content and continuations split available space and rebalance when 
   assert.match(balance, /needsHalf/);
   assert.match(balance, /is-natural/);
   assert.match(balance, /style\.flex = '0 0 auto'/);
+  assert.match(balance, /style\.flex = '1 1 0'/);
   const css = fs.readFileSync(path.join(import.meta.dirname, '..', 'style.css'), 'utf8');
-  assert.match(css, /\.xjc-detail-body\s*\{[^}]*display:\s*flex[^}]*flex-direction:\s*column/);
-  assert.match(css, /\.xjc-detail-block\s*\{[^}]*flex:\s*1 1 50%[^}]*overflow:\s*auto/);
-  assert.match(css, /\.xjc-detail-block \.xjc-content\s*\{[^}]*max-height:\s*none/);
+  assert.match(css, /\.xjc-panel\.is-detail\s*\{[^}]*height:\s*min\(720px/);
+  assert.match(css, /\.xjc-detail-body\s*\{[^}]*display:\s*flex[^}]*flex:\s*1 1 0[^}]*flex-direction:\s*column/);
+  assert.match(css, /\.xjc-detail-block\s*\{[^}]*display:\s*flex[^}]*flex:\s*1 1 0[^}]*overflow:\s*hidden/);
+  assert.match(css, /\.xjc-detail-block \.xjc-content\s*\{[^}]*flex:\s*1 1 auto[^}]*overflow:\s*auto/);
+  assert.match(css, /\.xjc-continuation-head\s*\{[^}]*flex:\s*0 0 auto/);
+  assert.match(css, /\.xjc-continuation \.xjc-continuation-content\s*\{[^}]*overflow:\s*auto/);
+});
+
+test('each continuation has its own copy button', () => {
+  const detail = section('function renderDetail', 'async function loadPlays');
+  assert.match(detail, /detailContinuations\.forEach\(\(continuation, index\)/);
+  assert.match(detail, /copy-continuation/);
+  assert.match(detail, /data-continuation-index/);
+  assert.match(detail, /xjc-continuation-copy/);
+  assert.match(detail, /text: '复制'/);
+  const handler = section("else if (action === 'copy-continuation'", "else if (action === 'copy-play'");
+  assert.match(handler, /detailContinuations\[/);
+  assert.match(handler, /navigator\.clipboard\.writeText\(text\)/);
+  assert.match(handler, /已复制续写/);
 });
 
 test('list cards show the first content line and footer actions', () => {
-  const firstLine = section('function firstContentLine', 'function iconButton');
+  const firstLine = section('function firstContentLine', 'const CARD_ICONS');
   assert.match(firstLine, /split\(\/\\r\?\\n\//);
   assert.match(firstLine, /listSummary\(play\)/);
   const list = section('function renderList', 'function clearSession');
   assert.match(list, /firstContentLine\(play\)/);
-  assert.match(list, /xjc-card-content-line/);
+  assert.match(list, /xjc-card-author-row/);
+  assert.match(list, /xjc-card-summary-row/);
+  assert.match(list, /xjc-card-content-row/);
+  assert.match(list, /cardTextRow/);
   assert.match(list, /xjc-card-footer/);
   assert.match(list, /copy-play/);
   assert.match(list, /fill-play/);
@@ -294,9 +314,19 @@ test('list cards show the first content line and footer actions', () => {
   assert.match(actions, /navigator\.clipboard\.writeText/);
   assert.match(actions, /fill\(text\)/);
   assert.match(actions, /await send\(text\)/);
+  const icons = section('const CARD_ICONS', 'function cardIcon');
+  assert.match(icons, /<svg viewBox="0 0 24 24"/);
   const css = fs.readFileSync(path.join(import.meta.dirname, '..', 'style.css'), 'utf8');
   assert.match(css, /\.xjc-card-footer\s*\{[^}]*justify-content:\s*space-between/);
-  assert.match(css, /\.xjc-card small\.xjc-card-content-line\s*\{[^}]*white-space:\s*nowrap/);
+  assert.match(css, /\.xjc-card \.xjc-card-icon svg/);
+  assert.match(css, /\.xjc-card \.xjc-card-content-row \.xjc-card-row-text\s*\{[^}]*white-space:\s*nowrap/);
+});
+
+test('detail meta spacing stays compact', () => {
+  const css = fs.readFileSync(path.join(import.meta.dirname, '..', 'style.css'), 'utf8');
+  assert.match(css, /\.xjc-detail-meta-row\s*\{[^}]*margin:\s*2px 0/);
+  assert.match(css, /\.xjc-summary\s*\{[^}]*margin:\s*2px 0 4px/);
+  assert.match(css, /\.xjc-detail-body\s*\{[^}]*margin:\s*2px 0 4px/);
 });
 
 test('plugin lifecycle invalidates async work and removes entry points', () => {

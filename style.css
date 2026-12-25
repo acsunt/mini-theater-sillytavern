@@ -237,21 +237,26 @@
 }
 .xjc-detail-back-button:hover, .xjc-detail-back-button:focus-visible { color: var(--xjc-accent); border-color: var(--xjc-accent); }
 .xjc-detail-back-button > span { color: currentColor; font-size: .85em; }
+.xjc-panel.is-detail { height: min(720px, calc(100dvh - 110px)); }
 .xjc-panel h2 { margin: 8px 0; }
-.xjc-detail-body { display: flex; flex: 1 1 240px; flex-direction: column; gap: 8px; width: 100%; min-height: 200px; max-height: min(58vh, 540px); box-sizing: border-box; overflow: hidden; margin: 6px 0; }
+.xjc-detail-body { display: flex; flex: 1 1 0; flex-direction: column; gap: 8px; width: 100%; min-height: 0; max-height: none; box-sizing: border-box; overflow: hidden; margin: 2px 0 4px; }
 .xjc-detail-body.is-single { min-height: 0; }
 .xjc-detail-body.is-natural { flex: 0 1 auto; min-height: 0; }
-.xjc-detail-block { flex: 1 1 50%; min-height: 0; overflow: auto; overscroll-behavior: contain; }
-.xjc-detail-block .xjc-content { max-height: none; margin: 0; }
-.xjc-continuations-title { margin: 0 0 8px; font-size: 1em; }
-.xjc-continuation { margin-bottom: 10px; }
-.xjc-continuation:last-child { margin-bottom: 0; }
-.xjc-continuation .xjc-summary { margin: 0 0 4px; }
-.xjc-continuation .xjc-meta { margin: 0 0 6px; }
-.xjc-detail-meta-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 6px 0 4px; }
+.xjc-detail-block { display: flex; flex: 1 1 0; flex-direction: column; min-height: 0; overflow: hidden; overscroll-behavior: contain; }
+.xjc-detail-block .xjc-content { flex: 1 1 auto; min-height: 0; max-height: none; margin: 0; overflow: auto; overscroll-behavior: contain; }
+.xjc-continuations-title { flex: 0 0 auto; margin: 0; font-size: 1em; }
+.xjc-detail-continuation-block { gap: 6px; }
+.xjc-continuation { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; margin-bottom: 0; overflow: hidden; }
+.xjc-continuation-head { display: flex; flex: 0 0 auto; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.xjc-continuation-info { min-width: 0; }
+.xjc-continuation .xjc-summary, .xjc-continuation .xjc-meta { margin: 0 0 2px; }
+.xjc-continuation-copy { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 2px 8px; border: 1px solid var(--xjc-border); border-radius: 6px; background: transparent; color: var(--xjc-text); font-size: .82em; cursor: pointer; }
+.xjc-continuation-copy:hover, .xjc-continuation-copy:focus-visible { color: var(--xjc-accent); border-color: var(--xjc-accent); }
+.xjc-continuation .xjc-continuation-content { flex: 1 1 auto; min-height: 0; overflow: auto; }
+.xjc-detail-meta-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 2px 0; }
 .xjc-detail-meta-row .xjc-detail-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .xjc-word-count { flex: 0 0 auto; color: var(--xjc-muted); font-size: .88em; white-space: nowrap; }
-.xjc-summary { color: var(--xjc-muted); }
+.xjc-summary { color: var(--xjc-muted); margin: 2px 0 4px; }
 .xjc-pager { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; margin: 12px 0 4px; font-size: .9em; }
 .xjc-pager-pages { display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; }
 .xjc-pager-pages button { min-width: 32px; min-height: 30px; padding: 2px 6px; border: 1px solid var(--xjc-border); border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
@@ -306,7 +311,17 @@
 .xjc-card-footer { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 8px; box-sizing: border-box; border: 1px solid var(--xjc-border); border-top: 0; border-radius: 0 0 8px 8px; background: var(--xjc-panel, #2d2d2d); }
 .xjc-card-actions, .xjc-card-utility { display: flex; align-items: center; gap: 4px; }
 .xjc-card-actions .xjc-icon-button, .xjc-card-utility .xjc-icon-button { min-width: 30px; min-height: 30px; padding: 4px; font-size: .9em; }
-.xjc-card small.xjc-card-content-line { display: block; overflow: hidden; -webkit-line-clamp: 1; line-clamp: 1; max-height: 1.45em; white-space: nowrap; text-overflow: ellipsis; }
+.xjc-card-title { font-size: 1.02em; line-height: 1.35; }
+.xjc-card-row { display: flex; align-items: flex-start; gap: 6px; min-width: 0; line-height: 1.45; }
+.xjc-card .xjc-card-row .xjc-card-row-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: inherit; }
+.xjc-card .xjc-card-icon { display: inline-flex; flex: 0 0 15px; width: 15px; height: 15px; margin-top: .18em; color: var(--xjc-accent); opacity: .85; }
+.xjc-card .xjc-card-icon svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.xjc-card .xjc-card-author-row { color: var(--xjc-muted); font-size: .82em; }
+.xjc-card .xjc-card-summary-row { color: color-mix(in srgb, var(--xjc-text) 76%, var(--xjc-muted)); font-size: .88em; }
+.xjc-card .xjc-card-summary-row .xjc-card-row-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; }
+.xjc-card .xjc-card-content-row { color: var(--xjc-text); font-size: .9em; }
+.xjc-card .xjc-card-content-row .xjc-card-row-text { white-space: nowrap; }
+.xjc-card .xjc-card-content-row .xjc-card-icon { color: color-mix(in srgb, var(--xjc-accent) 78%, #fff); }
 .xjc-card strong { color: var(--xjc-text) !important; }
 .xjc-card small {
   display: -webkit-box;
@@ -336,6 +351,7 @@
 .xjc-header .xjc-preference-button { min-width: 28px; min-height: 30px; padding: 3px 4px; font-size: 1em; }
 @media (max-width: 600px) {
   .xjc-panel { top: 50%; left: 50%; right: auto; bottom: auto; transform: translate(-50%, -50%); width: calc(100vw - 16px); max-height: min(calc(100dvh - 24px), 860px); padding: 12px; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+  .xjc-panel.is-detail { height: min(calc(100dvh - 24px), 860px); }
   .xjc-header { gap: 2px; }
   .xjc-preference-nav { gap: 0; }
   .xjc-header .xjc-icon-button { min-width: 28px; min-height: 30px; padding: 2px 4px; }

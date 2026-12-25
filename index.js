@@ -623,6 +623,25 @@
     return line || listSummary(play);
   }
 
+  const CARD_ICONS = {
+    author: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.2"/><path d="M5 20c.7-3.4 3.3-5.2 7-5.2s6.3 1.8 7 5.2"/></svg>',
+    summary: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h9"/></svg>',
+    content: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h9l3 3v13H6z"/><path d="M15 4v3h3M9 12h6M9 16h6"/></svg>',
+  };
+
+  function cardIcon(name) {
+    const icon = html('span', { class: 'xjc-card-icon', 'aria-hidden': 'true' });
+    icon.innerHTML = CARD_ICONS[name] || CARD_ICONS.content;
+    return icon;
+  }
+
+  function cardTextRow(className, iconName, text) {
+    return html('span', { class: `xjc-card-row ${className}` }, [
+      cardIcon(iconName),
+      html('span', { class: 'xjc-card-row-text', text }),
+    ]);
+  }
+
   function iconButton(action, iconClass, label, active = false, playId = '') {
     const attrs = {
       class: `xjc-icon-button${active ? ' is-active' : ''}`,
@@ -669,14 +688,20 @@
     const pageItems = items.slice((currentPage - 1) * pageSize, currentPage * pageSize);
     const rows = pageItems.map((play) => {
       const id = String(play.id);
-      const main = html('button', { class: 'xjc-card', type: 'button', 'data-play-id': id }, [
-        html('strong', { text: displayText(play.title, `未命名${DISPLAY_NAME}`) }),
-        html('span', { text: authorCategoryText(play) }),
-      ]);
+      const mainChildren = [
+        html('strong', { class: 'xjc-card-title', text: displayText(play.title, `未命名${DISPLAY_NAME}`) }),
+      ];
+      const metaText = authorCategoryText(play);
+      if (metaText) mainChildren.push(cardTextRow('xjc-card-author-row', 'author', metaText));
+      const summary = listSummary(play);
       const contentLine = firstContentLine(play);
-      if (contentLine && contentLine !== '暂无简介') {
-        main.append(html('small', { class: 'xjc-card-content-line', text: contentLine }));
+      if (summary && summary !== '暂无简介' && summary !== contentLine) {
+        mainChildren.push(cardTextRow('xjc-card-summary-row', 'summary', summary));
       }
+      if (contentLine && contentLine !== '暂无简介') {
+        mainChildren.push(cardTextRow('xjc-card-content-row', 'content', contentLine));
+      }
+      const main = html('button', { class: 'xjc-card', type: 'button', 'data-play-id': id }, mainChildren);
       const status = getPlayStatus(id);
       return html('article', { class: 'xjc-card-wrap' }, [
         main,
@@ -1231,6 +1256,7 @@
   function render() {
     if (!panel) return;
     panel.replaceChildren();
+    panel.classList.toggle('is-detail', !experimentalOpen && !randomOpen && Boolean(currentPlay));
     if (experimentalOpen) {
       renderExperimental();
       return;
@@ -1362,22 +1388,24 @@
       if (!body) return;
       const blocks = [...body.querySelectorAll('.xjc-detail-block')];
       if (!blocks.length) return;
-      blocks.forEach((block) => { block.style.flex = ''; block.style.maxHeight = ''; });
+      blocks.forEach((block) => { block.style.flex = '0 0 auto'; block.style.maxHeight = ''; });
       body.classList.remove('is-natural');
       if (blocks.length < 2) return;
       const total = body.clientHeight;
       if (!total) return;
       const half = total / 2;
-      const needsHalf = blocks.map((block) => block.scrollHeight > half * 0.92);
+      const naturalHeights = blocks.map((block) => block.getBoundingClientRect().height);
+      const needsHalf = naturalHeights.map((height) => height > half * 0.92);
       if (!needsHalf[0] && !needsHalf[1]) {
-        blocks.forEach((block) => { block.style.flex = '0 0 auto'; });
         body.classList.add('is-natural');
       } else if (needsHalf[0] && !needsHalf[1]) {
-        blocks[0].style.flex = '1 1 auto';
+        blocks[0].style.flex = '1 1 0';
         blocks[1].style.flex = '0 0 auto';
       } else if (!needsHalf[0] && needsHalf[1]) {
         blocks[0].style.flex = '0 0 auto';
-        blocks[1].style.flex = '1 1 auto';
+        blocks[1].style.flex = '1 1 0';
+      } else {
+        blocks.forEach((block) => { block.style.flex = '1 1 0'; });
       }
     });
   }
@@ -1419,13 +1447,29 @@
     ]));
     if (detailContinuations.length) {
       const continuationChildren = [html('h3', { class: 'xjc-continuations-title', text: '续写' })];
-      detailContinuations.forEach((continuation) => {
+      detailContinuations.forEach((continuation, index) => {
         const continuationContent = displayText(continuation.content);
-        const children = [];
-        if (displayText(continuation.summary)) children.push(html('p', { class: 'xjc-summary', text: displayText(continuation.summary) }));
-        if (displayText(continuation.nickname)) children.push(html('p', { class: 'xjc-meta', text: `作者：${displayText(continuation.nickname)}` }));
-        children.push(html('pre', { class: 'xjc-content xjc-continuation-content', text: continuationContent }));
-        continuationChildren.push(html('section', { class: 'xjc-continuation' }, children));
+        const infoChildren = [];
+        if (displayText(continuation.summary)) infoChildren.push(html('p', { class: 'xjc-summary', text: displayText(continuation.summary) }));
+        if (displayText(continuation.nickname)) infoChildren.push(html('p', { class: 'xjc-meta', text: `作者：${displayText(continuation.nickname)}` }));
+        const continuationChildrenNodes = [
+          html('div', { class: 'xjc-continuation-head' }, [
+            html('div', { class: 'xjc-continuation-info' }, infoChildren),
+            html('button', {
+              class: 'xjc-continuation-copy',
+              type: 'button',
+              'data-action': 'copy-continuation',
+              'data-continuation-index': index,
+              'aria-label': '复制这篇续写',
+              title: '复制这篇续写',
+            }, [
+              html('span', { class: 'fa-solid fa-copy', 'aria-hidden': 'true' }),
+              html('span', { text: '复制' }),
+            ]),
+          ]),
+          html('pre', { class: 'xjc-content xjc-continuation-content', text: continuationContent }),
+        ];
+        continuationChildren.push(html('section', { class: 'xjc-continuation' }, continuationChildrenNodes));
       });
       detailBody.append(html('div', { class: 'xjc-detail-block xjc-detail-continuation-block' }, continuationChildren));
     }
@@ -1827,6 +1871,13 @@
           pageInput = '';
           render();
         }
+      }
+      else if (action === 'copy-continuation') {
+        const index = Number(button.dataset.continuationIndex);
+        const text = displayText(detailContinuations[Number.isInteger(index) ? index : -1]?.content);
+        if (!text) { message('暂无可复制续写', 'info'); return; }
+        await navigator.clipboard.writeText(text);
+        message('已复制续写');
       }
       else if (action === 'copy-play' || action === 'fill-play' || action === 'send-play') {
         const play = allPlays.find((item) => String(item.id) === String(button.dataset.playId));
