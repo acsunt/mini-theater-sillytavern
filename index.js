@@ -60,6 +60,7 @@
   let authorFilter = '';
   let authorDraft = '';
   let preferenceView = 'all';
+  let preferenceMenuOpen = false;
   let pageSize = 30;
   let pageInput = '';
   let detailRequestGeneration = 0;
@@ -493,6 +494,7 @@
       favorites: normalizeIdList(value?.favorites),
       bookmarks: normalizeIdList(value?.bookmarks),
       playStatus,
+      cardActionsHidden: value?.cardActionsHidden === true,
     };
   }
 
@@ -530,6 +532,15 @@
 
   function getPlayStatus(id) {
     return preferences().playStatus[String(id || '')] || '';
+  }
+
+  function cardActionsHidden() {
+    return preferences().cardActionsHidden === true;
+  }
+
+  function setCardActionsHidden(hidden) {
+    const current = preferences();
+    savePreferences({ ...current, cardActionsHidden: Boolean(hidden) });
   }
 
   function setPlayStatus(id, status) {
@@ -602,6 +613,7 @@
     allPlays = merged;
     clearPending();
     currentPage = 1;
+    listScrollTop = 0;
     render();
   }
 
@@ -693,6 +705,7 @@
     const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
     currentPage = Math.max(1, Math.min(currentPage, totalPages));
     const pageItems = items.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+    const hideActions = cardActionsHidden();
     const rows = pageItems.map((play) => {
       const id = String(play.id);
       const mainChildren = [
@@ -710,13 +723,26 @@
           html('span', { class: 'xjc-card-row-text', text: summary }),
         ]));
       }
-      if (contentLine && contentLine !== '暂无简介') {
-        mainChildren.push(html('span', { class: 'xjc-card-row xjc-card-content-row' }, [
+      const hasContentLine = contentLine && contentLine !== '暂无简介';
+      if (hasContentLine) {
+        mainChildren.push(html('span', { class: `xjc-card-row xjc-card-content-row${hideActions ? ' is-with-utility' : ''}` }, [
           html('span', { class: 'xjc-card-row-text', text: contentLine }),
         ]));
       }
       const main = html('button', { class: 'xjc-card', type: 'button', 'data-play-id': id }, mainChildren);
       const status = getPlayStatus(id);
+      const utilityButtons = [
+        iconButton('copy-play', 'fa-copy', '复制正文', false, id),
+        iconButton('fill-play', 'fa-pen-to-square', '填入正文', false, id),
+        iconButton('send-play', 'fa-paper-plane', '发送正文', false, id),
+      ];
+      const utility = html('div', { class: `xjc-card-utility${hideActions ? ' xjc-card-utility-float' : ''}` }, utilityButtons);
+      if (hideActions) {
+        return html('article', { class: `xjc-card-wrap is-actions-hidden${hasContentLine ? '' : ' has-no-content-line'}` }, [
+          main,
+          utility,
+        ]);
+      }
       return html('article', { class: 'xjc-card-wrap' }, [
         main,
         html('div', { class: 'xjc-card-footer' }, [
@@ -726,11 +752,7 @@
             iconButton('mark-played', 'fa-circle-check', status === 'played' ? '取消已玩过' : '标记为已玩过', status === 'played', id),
             iconButton('mark-skipped', 'fa-forward', status === 'skipped' ? '取消跳过' : '标记为跳过', status === 'skipped', id),
           ]),
-          html('div', { class: 'xjc-card-utility' }, [
-            iconButton('copy-play', 'fa-copy', '复制正文', false, id),
-            iconButton('fill-play', 'fa-pen-to-square', '填入正文', false, id),
-            iconButton('send-play', 'fa-paper-plane', '发送正文', false, id),
-          ]),
+          utility,
         ]),
       ]);
     });
@@ -738,6 +760,7 @@
     if (!pageItems.length) list.append(html('p', { class: 'xjc-muted', text: '暂无内容' }));
     const pager = pagerNode(totalPages, items.length);
     if (pager) list.append(pager);
+    list.scrollTop = listScrollTop;
   }
   function clearSession() {
     sessionGeneration += 1;
@@ -1189,6 +1212,7 @@
     abortDownload();
     loading = false;
     syncing = false;
+    preferenceMenuOpen = false;
     resetDetailState();
     experimentalOpen = false;
     randomOpen = false;
@@ -1204,6 +1228,7 @@
   }
 
   function openChildView(view) {
+    preferenceMenuOpen = false;
     experimentalOpen = view === 'experimental';
     randomOpen = view === 'random';
     randomResult = view === 'random' ? randomResult : null;
@@ -1231,6 +1256,13 @@
     const onOutsideClick = (event) => {
       if (panel.hidden) return;
       const path = event.composedPath?.() || [];
+      if (preferenceMenuOpen && !path.some((node) => node?.classList?.contains?.('xjc-preference-menu-wrap'))) {
+        preferenceMenuOpen = false;
+        panel.querySelector('.xjc-preference-menu')?.remove();
+        const trigger = panel.querySelector('[data-action="toggle-preference-menu"]');
+        trigger?.setAttribute('aria-expanded', 'false');
+        if (trigger && preferenceView === 'all') trigger.classList.remove('is-active');
+      }
       if (path.includes(panel) || path.includes(floatingBall) || path.includes(wandEntry)) return;
       closePanel();
     };
@@ -1269,6 +1301,8 @@
 
   function render() {
     if (!panel) return;
+    const previousList = panel.querySelector('[data-list]');
+    if (previousList) listScrollTop = previousList.scrollTop;
     panel.replaceChildren();
     panel.classList.toggle('is-detail', !experimentalOpen && !randomOpen && Boolean(currentPlay));
     if (experimentalOpen) {
@@ -1279,26 +1313,49 @@
       renderRandom();
       return;
     }
-    const viewButton = (view, icon, label) => {
-      const active = preferenceView === view;
-      return html('button', {
-        class: `xjc-icon-button xjc-preference-button${active ? ' is-active' : ''}`,
+    const preferenceItems = [
+      ['bookmarks', 'fa-bookmark', '书签'],
+      ['favorites', 'fa-star', '收藏'],
+      ['played', 'fa-circle-check', '已玩过'],
+      ['skipped', 'fa-forward', '已跳过'],
+    ];
+    const activePreference = preferenceItems.find(([view]) => view === preferenceView);
+    const preferenceMenu = () => html('div', { class: 'xjc-preference-menu-wrap' }, [
+      html('button', {
+        class: `xjc-icon-button xjc-preference-button${activePreference || preferenceMenuOpen ? ' is-active' : ''}`,
         type: 'button',
+        'data-action': 'toggle-preference-menu',
+        'aria-label': activePreference ? `标记筛选：${activePreference[2]}` : '标记筛选',
+        'aria-haspopup': 'menu',
+        'aria-expanded': String(preferenceMenuOpen),
+        title: activePreference ? `标记筛选：${activePreference[2]}` : '标记筛选',
+      }, [html('span', { class: `fa-solid ${activePreference ? activePreference[1] : 'fa-tags'}`, 'aria-hidden': 'true' })]),
+      preferenceMenuOpen ? html('div', { class: 'xjc-preference-menu', role: 'menu' }, preferenceItems.map(([view, icon, label]) => html('button', {
+        class: `xjc-preference-menu-item${preferenceView === view ? ' is-active' : ''}`,
+        type: 'button',
+        role: 'menuitem',
         'data-action': 'preference-view',
         'data-view': view,
-        'aria-label': label,
-        'aria-pressed': String(active),
+        'aria-pressed': String(preferenceView === view),
         title: label,
-      }, [html('span', { class: `fa-solid ${icon}`, 'aria-hidden': 'true' })]);
-    };
+      }, [
+        html('span', { class: `fa-solid ${icon}`, 'aria-hidden': 'true' }),
+        html('span', { text: label }),
+      ]))) : null,
+    ]);
+    const actionsHidden = cardActionsHidden();
+    const eyeButton = html('button', {
+      class: `xjc-icon-button xjc-visibility-button${actionsHidden ? ' is-active' : ''}`,
+      type: 'button',
+      'data-action': 'toggle-card-actions',
+      'aria-label': actionsHidden ? '显示列表标记按钮' : '隐藏列表标记按钮',
+      'aria-pressed': String(actionsHidden),
+      title: actionsHidden ? '显示列表标记按钮' : '隐藏列表标记按钮',
+    }, [html('span', { class: `fa-solid ${actionsHidden ? 'fa-eye-slash' : 'fa-eye'}`, 'aria-hidden': 'true' })]);
+    const showListTools = Boolean(token() && !currentPlay && !detailLoading && !detailError);
     const title = html('div', { class: 'xjc-header' }, [
-      token() && !currentPlay && !detailLoading && !detailError ? html('div', { class: 'xjc-preference-nav' }, [
-        viewButton('bookmarks', 'fa-bookmark', '书签列表'),
-        viewButton('favorites', 'fa-star', '收藏列表'),
-        viewButton('played', 'fa-circle-check', '已玩过列表'),
-        viewButton('skipped', 'fa-forward', '已跳过列表'),
-        viewButton('all', 'fa-list', '全部小剧场'),
-      ]) : null,
+      showListTools ? preferenceMenu() : null,
+      showListTools ? eyeButton : null,
       html('span', { class: 'xjc-world', text: displayText(world()?.name) }),
       displayText(username()) ? html('span', { class: 'xjc-user', text: displayText(username()), title: displayText(username()) }) : null,
       token() ? html('button', { class: 'xjc-icon-button', type: 'button', 'data-action': 'logout', 'aria-label': '切换账号', title: '切换账号' }, [html('span', { class: 'fa-solid fa-right-from-bracket', 'aria-hidden': 'true' })]) : null,
@@ -1803,9 +1860,10 @@
     try {
       if (action === 'close') closePanel();
       else if (action === 'apply-updates') await mergePendingPlays();
-      else if (action === 'clear-search') { searchDraft = ''; searchText = ''; currentPage = 1; pageInput = ''; render(); }
+      else if (action === 'clear-search') { searchDraft = ''; searchText = ''; currentPage = 1; pageInput = ''; listScrollTop = 0; render(); }
       else if (action === 'clear-filters') {
         preferenceView = 'all';
+        preferenceMenuOpen = false;
         searchDraft = '';
         searchText = '';
         categoryDraft = '';
@@ -1814,13 +1872,24 @@
         authorFilter = '';
         currentPage = 1;
         pageInput = '';
+        listScrollTop = 0;
         render();
+      }
+      else if (action === 'toggle-preference-menu') {
+        preferenceMenuOpen = !preferenceMenuOpen;
+        rerenderKeepingListScroll();
+      }
+      else if (action === 'toggle-card-actions') {
+        setCardActionsHidden(!cardActionsHidden());
+        rerenderKeepingListScroll();
       }
       else if (action === 'preference-view') {
         const view = button.dataset.view || 'all';
         preferenceView = view === 'all' || preferenceView === view ? 'all' : view;
+        preferenceMenuOpen = false;
         currentPage = 1;
         pageInput = '';
+        listScrollTop = 0;
         render();
       }
       else if (action === 'toggle-bookmark' || action === 'toggle-favorite') {
@@ -1890,6 +1959,7 @@
         else currentPage += action === 'next-page' ? 1 : -1;
         currentPage = Math.max(1, Math.min(currentPage, totalPages));
         pageInput = '';
+        listScrollTop = 0;
         render();
       }
       else if (action === 'jump-page') {
@@ -1899,6 +1969,7 @@
         if (Number.isFinite(requested)) {
           currentPage = Math.max(1, Math.min(requested, totalPages));
           pageInput = '';
+          listScrollTop = 0;
           render();
         }
       }
@@ -1957,6 +2028,7 @@
       authorDraft = authorFilter;
       currentPage = 1;
       pageInput = '';
+      listScrollTop = 0;
       render();
     }
   }
@@ -1973,6 +2045,7 @@
         pageSize = nextSize;
         currentPage = 1;
         pageInput = '';
+        listScrollTop = 0;
         render();
       }
       return;
@@ -1989,6 +2062,7 @@
       authorDraft = authorFilter;
       currentPage = 1;
       pageInput = '';
+      listScrollTop = 0;
       render();
     }
   }
@@ -2219,6 +2293,7 @@
     experimentalOpen = false;
     randomOpen = false;
     randomResult = null;
+    preferenceMenuOpen = false;
     currentPlay = null;
     detailContinuations = [];
     panelHistoryActive = false;

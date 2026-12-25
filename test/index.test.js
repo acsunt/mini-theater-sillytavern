@@ -184,14 +184,20 @@ test('local bookmarks favorites and play status persist and drive the header ico
   assert.match(source, /favorites: normalizeIdList/);
   assert.match(source, /playStatus/);
   assert.match(source, /data-action': 'preference-view'/);
-  assert.match(source, /viewButton\('bookmarks'/);
-  assert.match(source, /viewButton\('favorites'/);
-  assert.match(source, /viewButton\('played'/);
-  assert.match(source, /viewButton\('skipped'/);
+  const render = section('function render()', 'function renderLogin');
+  assert.match(render, /'bookmarks', 'fa-bookmark', '书签'/);
+  assert.match(render, /'favorites', 'fa-star', '收藏'/);
+  assert.match(render, /'played', 'fa-circle-check', '已玩过'/);
+  assert.match(render, /'skipped', 'fa-forward', '已跳过'/);
+  assert.match(render, /toggle-preference-menu/);
+  assert.match(render, /xjc-preference-menu-item/);
+  assert.match(render, /html\('span', \{ text: label \}\)/);
+  assert.match(render, /toggle-card-actions/);
+  assert.match(render, /fa-eye/);
   assert.match(source, /action === 'toggle-bookmark' \|\| action === 'toggle-favorite'/);
   assert.match(source, /action === 'mark-played' \|\| action === 'mark-skipped'/);
   assert.match(source, /clear-play-status/);
-  assert.doesNotMatch(section('function render()', 'function renderLogin'), /html\('strong', \{ text: DISPLAY_NAME \}\)/);
+  assert.doesNotMatch(render, /html\('strong', \{ text: DISPLAY_NAME \}\)/);
 });
 
 test('complex pagination supports first last jump and page size controls', () => {
@@ -301,7 +307,9 @@ test('detail copy buttons are icon-only inside the content box top-right', () =>
   assert.match(handler, /已复制续写/);
   const css = fs.readFileSync(path.join(import.meta.dirname, '..', 'style.css'), 'utf8');
   assert.doesNotMatch(css, /\.xjc-content-head/);
-  assert.match(css, /\.xjc-icon-copy\s*\{[^}]*position:\s*absolute[^}]*top:\s*6px[^}]*right:\s*6px/);
+  assert.match(css, /\.xjc-icon-copy\s*\{[^}]*position:\s*absolute[^}]*top:\s*4px[^}]*right:\s*4px/);
+  assert.match(css, /\.xjc-icon-copy\s*\{[^}]*width:\s*22px[^}]*height:\s*22px/);
+  assert.match(css, /\.xjc-detail-block \.xjc-content-wrap > \.xjc-content\s*\{[^}]*padding-right:\s*28px/);
 });
 
 test('list cards show the first content line and footer actions', () => {
@@ -390,6 +398,50 @@ test('detail fill and send are icon-only in the clear-status row', () => {
   assert.doesNotMatch(detail, /xjc-send-button/);
   const css = fs.readFileSync(path.join(import.meta.dirname, '..', 'style.css'), 'utf8');
   assert.match(css, /\.xjc-detail-preferences\s*\{[^}]*flex-wrap:\s*nowrap/);
+});
+
+test('preference summary menu switches between four mark views', () => {
+  const render = section('function render()', 'function renderLogin');
+  assert.match(render, /preferenceMenuOpen/);
+  assert.match(render, /role: 'menu'/);
+  assert.match(render, /role: 'menuitem'/);
+  assert.match(render, /fa-tags/);
+  const handler = section("else if (action === 'toggle-preference-menu'", "else if (action === 'preference-view'");
+  assert.match(handler, /preferenceMenuOpen = !preferenceMenuOpen/);
+  const view = section("else if (action === 'preference-view'", "else if (action === 'toggle-bookmark'");
+  assert.match(view, /preferenceMenuOpen = false/);
+  assert.match(view, /listScrollTop = 0/);
+  const css = fs.readFileSync(path.join(import.meta.dirname, '..', 'style.css'), 'utf8');
+  assert.match(css, /\.xjc-preference-menu\s*\{[^}]*position:\s*absolute/);
+  assert.match(css, /\.xjc-preference-menu-item\s*\{[^}]*display:\s*flex/);
+});
+
+test('eye button hides list mark actions and floats utilities onto content row', () => {
+  assert.match(source, /cardActionsHidden: value\?\.cardActionsHidden === true/);
+  assert.match(source, /function setCardActionsHidden/);
+  const handler = section("else if (action === 'toggle-card-actions'", "else if (action === 'preference-view'");
+  assert.match(handler, /setCardActionsHidden\(!cardActionsHidden\(\)\)/);
+  assert.match(handler, /rerenderKeepingListScroll\(\)/);
+  const list = section('function renderList', 'function clearSession');
+  assert.match(list, /const hideActions = cardActionsHidden\(\)/);
+  assert.match(list, /xjc-card-wrap is-actions-hidden/);
+  assert.match(list, /xjc-card-utility-float/);
+  assert.match(list, /is-with-utility/);
+  assert.match(list, /if \(hideActions\)[\s\S]*return html\('article'[\s\S]*utility/);
+  const css = fs.readFileSync(path.join(import.meta.dirname, '..', 'style.css'), 'utf8');
+  assert.match(css, /\.xjc-card-wrap\s*\{[^}]*position:\s*relative/);
+  assert.match(css, /\.xjc-card-utility-float\s*\{[^}]*position:\s*absolute[^}]*right:\s*6px[^}]*bottom:\s*7px/);
+  assert.match(css, /\.xjc-card-row\.is-with-utility\s*\{[^}]*padding-right:\s*78px/);
+});
+
+test('background render and reopen keep list scroll position', () => {
+  const render = section('function render()', 'function renderLogin');
+  assert.match(render, /const previousList = panel\.querySelector\('\[data-list\]'\)/);
+  assert.match(render, /listScrollTop = previousList\.scrollTop/);
+  const list = section('function renderList', 'function clearSession');
+  assert.match(list, /list\.scrollTop = listScrollTop/);
+  const sync = section('async function syncPlays', 'async function openPlay');
+  assert.match(sync, /finally[\s\S]*render\(\)/);
 });
 
 test('plugin lifecycle invalidates async work and removes entry points', () => {
