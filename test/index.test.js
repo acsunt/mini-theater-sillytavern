@@ -268,7 +268,9 @@ test('detail content and continuations split available space and rebalance when 
   assert.match(detail, /xjc-detail-continuation-block/);
   assert.match(detail, /scheduleDetailBalance\(\)/);
   const balance = section('function scheduleDetailBalance', 'function renderDetail');
+  assert.match(balance, /block\.style\.flex = ''/);
   assert.match(balance, /blocks\.length < 2/);
+  assert.ok(balance.indexOf("block.style.flex = ''") < balance.indexOf('blocks.length < 2'));
   assert.match(balance, /needsHalf/);
   assert.match(balance, /is-natural/);
   assert.match(balance, /style\.flex = '0 0 auto'/);
@@ -277,19 +279,20 @@ test('detail content and continuations split available space and rebalance when 
   assert.match(css, /\.xjc-panel\.is-detail\s*\{[^}]*height:\s*min\(720px/);
   assert.match(css, /\.xjc-detail-body\s*\{[^}]*display:\s*flex[^}]*flex:\s*1 1 0[^}]*flex-direction:\s*column/);
   assert.match(css, /\.xjc-detail-block\s*\{[^}]*display:\s*flex[^}]*flex:\s*1 1 0[^}]*overflow:\s*hidden/);
-  assert.match(css, /\.xjc-detail-block \.xjc-content\s*\{[^}]*flex:\s*1 1 auto[^}]*overflow:\s*auto/);
+  assert.match(css, /\.xjc-content-wrap\s*\{[^}]*position:\s*relative[^}]*flex:\s*1 1 auto/);
+  assert.match(css, /\.xjc-detail-block \.xjc-content-wrap > \.xjc-content\s*\{[^}]*flex:\s*1 1 auto[^}]*overflow:\s*auto/);
   assert.match(css, /\.xjc-continuation-head\s*\{[^}]*flex:\s*0 0 auto/);
-  assert.match(css, /\.xjc-continuation \.xjc-continuation-content\s*\{[^}]*overflow:\s*auto/);
+  assert.match(css, /\.xjc-continuation \.xjc-content-wrap\s*\{[^}]*flex:\s*1 1 auto/);
 });
 
-test('detail copy buttons are icon-only and placed at content top-right', () => {
+test('detail copy buttons are icon-only inside the content box top-right', () => {
   const detail = section('function renderDetail', 'async function loadPlays');
-  assert.match(detail, /xjc-content-head/);
-  assert.match(detail, /class: 'xjc-icon-copy'[\s\S]*data-action': 'copy'[\s\S]*fa-copy/);
+  assert.doesNotMatch(detail, /xjc-content-head/);
+  assert.match(detail, /class: 'xjc-content-wrap'[\s\S]*class: 'xjc-content'[\s\S]*class: 'xjc-icon-copy'[\s\S]*data-action': 'copy'[\s\S]*fa-copy/);
   assert.match(detail, /detailContinuations\.forEach\(\(continuation, index\)/);
   assert.match(detail, /copy-continuation/);
   assert.match(detail, /data-continuation-index/);
-  assert.match(detail, /class: 'xjc-icon-copy'[\s\S]*fa-copy/);
+  assert.match(detail, /class: 'xjc-content-wrap'[\s\S]*class: 'xjc-content xjc-continuation-content'[\s\S]*class: 'xjc-icon-copy'[\s\S]*fa-copy/);
   assert.doesNotMatch(detail, /class: 'xjc-icon-copy'[\s\S]{0,800}text: '复制'/);
   assert.doesNotMatch(detail, /xjc-actions[\s\S]{0,200}data-action': 'copy'/);
   const handler = section("else if (action === 'copy-continuation'", "else if (action === 'copy-play'");
@@ -297,8 +300,8 @@ test('detail copy buttons are icon-only and placed at content top-right', () => 
   assert.match(handler, /navigator\.clipboard\.writeText\(text\)/);
   assert.match(handler, /已复制续写/);
   const css = fs.readFileSync(path.join(import.meta.dirname, '..', 'style.css'), 'utf8');
-  assert.match(css, /\.xjc-content-head\s*\{[^}]*justify-content:\s*flex-end/);
-  assert.match(css, /\.xjc-icon-copy\s*\{[^}]*display:\s*grid/);
+  assert.doesNotMatch(css, /\.xjc-content-head/);
+  assert.match(css, /\.xjc-icon-copy\s*\{[^}]*position:\s*absolute[^}]*top:\s*6px[^}]*right:\s*6px/);
 });
 
 test('list cards show the first content line and footer actions', () => {
@@ -332,6 +335,7 @@ test('list cards show the first content line and footer actions', () => {
   assert.match(css, /\.xjc-card-footer\s*\{[^}]*justify-content:\s*space-between/);
   assert.match(css, /\.xjc-row-icon svg/);
   assert.match(css, /\.xjc-card \.xjc-card-content-row \.xjc-card-row-text\s*\{[^}]*white-space:\s*nowrap/);
+  assert.match(css, /\.xjc-card \.xjc-card-summary-row\s*\{[^}]*color:\s*var\(--xjc-muted\)/);
 });
 
 test('author and category are separated by a divider in list and detail', () => {
@@ -364,6 +368,28 @@ test('detail meta spacing stays compact', () => {
   assert.match(css, /\.xjc-detail-meta-row\s*\{[^}]*margin:\s*2px 0/);
   assert.match(css, /\.xjc-summary\s*\{[^}]*margin:\s*2px 0 4px/);
   assert.match(css, /\.xjc-detail-body\s*\{[^}]*margin:\s*2px 0 4px/);
+});
+
+test('preference and play status actions preserve list scroll position', () => {
+  const helper = section('function rerenderKeepingListScroll', 'function cardIcon');
+  assert.match(helper, /list\.scrollTop/);
+  assert.match(helper, /render\(\)/);
+  assert.match(helper, /nextList\.scrollTop = listScrollTop/);
+  const actions = section("else if (action === 'toggle-bookmark'", "else if (action === 'open-experimental'");
+  assert.match(actions, /togglePreferenceMark\(listName, id\)[\s\S]*rerenderKeepingListScroll\(\)/);
+  assert.match(actions, /setPlayStatus\(id, nextStatus\)[\s\S]*rerenderKeepingListScroll\(\)/);
+  assert.match(actions, /setPlayStatus\(id, ''\)[\s\S]*rerenderKeepingListScroll\(\)/);
+  assert.doesNotMatch(actions, /render\(\)/);
+});
+
+test('detail fill and send are icon-only in the clear-status row', () => {
+  const detail = section('function renderDetail', 'async function loadPlays');
+  assert.match(detail, /class: 'xjc-detail-preferences'[\s\S]*clear-play-status[\s\S]*iconButton\('fill'[\s\S]*iconButton\('send'/);
+  assert.doesNotMatch(detail, /text: '填入'/);
+  assert.doesNotMatch(detail, /text: '发送'/);
+  assert.doesNotMatch(detail, /xjc-send-button/);
+  const css = fs.readFileSync(path.join(import.meta.dirname, '..', 'style.css'), 'utf8');
+  assert.match(css, /\.xjc-detail-preferences\s*\{[^}]*flex-wrap:\s*nowrap/);
 });
 
 test('plugin lifecycle invalidates async work and removes entry points', () => {

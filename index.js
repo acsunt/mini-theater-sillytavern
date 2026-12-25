@@ -625,6 +625,14 @@
     summary: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v11H10l-4.5 3v-3H4z"/><path d="M8 9.2h8M8 12.6h5"/></svg>',
   };
 
+  function rerenderKeepingListScroll() {
+    const list = panel?.querySelector('[data-list]');
+    if (list) listScrollTop = list.scrollTop;
+    render();
+    const nextList = panel?.querySelector('[data-list]');
+    if (nextList) nextList.scrollTop = listScrollTop;
+  }
+
   function cardIcon(name) {
     const icon = html('span', { class: 'xjc-row-icon', 'aria-hidden': 'true' });
     icon.innerHTML = CARD_ICONS[name] || '';
@@ -1394,11 +1402,15 @@
       if (!body) return;
       const blocks = [...body.querySelectorAll('.xjc-detail-block')];
       if (!blocks.length) return;
-      blocks.forEach((block) => { block.style.flex = '0 0 auto'; block.style.maxHeight = ''; });
+      blocks.forEach((block) => { block.style.flex = ''; block.style.maxHeight = ''; });
       body.classList.remove('is-natural');
       if (blocks.length < 2) return;
+      blocks.forEach((block) => { block.style.flex = '0 0 auto'; });
       const total = body.clientHeight;
-      if (!total) return;
+      if (!total) {
+        blocks.forEach((block) => { block.style.flex = ''; });
+        return;
+      }
       const half = total / 2;
       const naturalHeights = blocks.map((block) => block.getBoundingClientRect().height);
       const needsHalf = naturalHeights.map((height) => height > half * 0.92);
@@ -1454,7 +1466,8 @@
     const nextDisabled = detailIndex < 0 || detailIndex >= listSnapshotIds.length - 1;
     const detailBody = html('div', { class: `xjc-detail-body${detailContinuations.length ? '' : ' is-single'}` });
     detailBody.append(html('div', { class: 'xjc-detail-block xjc-detail-content-block' }, [
-      html('div', { class: 'xjc-content-head' }, [
+      html('div', { class: 'xjc-content-wrap' }, [
+        html('pre', { class: 'xjc-content', text: content || '暂无正文' }),
         html('button', {
           class: 'xjc-icon-copy',
           type: 'button',
@@ -1463,7 +1476,6 @@
           title: '复制正文',
         }, [html('span', { class: 'fa-solid fa-copy', 'aria-hidden': 'true' })]),
       ]),
-      html('pre', { class: 'xjc-content', text: content || '暂无正文' }),
     ]));
     if (detailContinuations.length) {
       const continuationChildren = [html('h3', { class: 'xjc-continuations-title', text: '续写' })];
@@ -1475,6 +1487,9 @@
         const continuationChildrenNodes = [
           html('div', { class: 'xjc-continuation-head' }, [
             html('div', { class: 'xjc-continuation-info' }, infoChildren),
+          ]),
+          html('div', { class: 'xjc-content-wrap' }, [
+            html('pre', { class: 'xjc-content xjc-continuation-content', text: continuationContent }),
             html('button', {
               class: 'xjc-icon-copy',
               type: 'button',
@@ -1484,7 +1499,6 @@
               title: '复制这篇续写',
             }, [html('span', { class: 'fa-solid fa-copy', 'aria-hidden': 'true' })]),
           ]),
-          html('pre', { class: 'xjc-content xjc-continuation-content', text: continuationContent }),
         ];
         continuationChildren.push(html('section', { class: 'xjc-continuation' }, continuationChildrenNodes));
       });
@@ -1503,15 +1517,15 @@
         html('span', { class: 'fa-solid fa-eraser', 'aria-hidden': 'true' }),
         html('span', { text: '清除标记' }),
       ]),
+      iconButton('fill', 'fa-pen-to-square', '填入正文'),
+      iconButton('send', 'fa-paper-plane', '发送正文'),
     ]));
     panel.append(html('div', { class: 'xjc-actions' }, [
-      html('button', { class: 'xjc-primary', type: 'button', 'data-action': 'fill', text: '填入' }),
       html('div', { class: 'xjc-detail-nav' }, [
         html('button', { type: 'button', 'data-action': 'previous-detail', disabled: previousDisabled, 'aria-label': '上一条', title: '上一条' }, [html('span', { class: 'fa-solid fa-chevron-left', 'aria-hidden': 'true' })]),
         html('span', { class: 'xjc-muted', text: detailIndex >= 0 ? `${detailIndex + 1} / ${listSnapshotIds.length}` : '' }),
         html('button', { type: 'button', 'data-action': 'next-detail', disabled: nextDisabled, 'aria-label': '下一条', title: '下一条' }, [html('span', { class: 'fa-solid fa-chevron-right', 'aria-hidden': 'true' })]),
       ]),
-      html('button', { class: 'xjc-primary xjc-send-button', type: 'button', 'data-action': 'send', text: '发送' }),
     ]));
     const detailMessages = [];
     if (detailError && content) {
@@ -1813,7 +1827,7 @@
         const id = button.dataset.playId || currentPlay?.id || '';
         const listName = action === 'toggle-bookmark' ? 'bookmarks' : 'favorites';
         const added = togglePreferenceMark(listName, id);
-        render();
+        rerenderKeepingListScroll();
         message(`${added ? '已添加' : '已取消'}${listName === 'bookmarks' ? '书签' : '收藏'}`, 'info');
       }
       else if (action === 'mark-played' || action === 'mark-skipped') {
@@ -1821,13 +1835,13 @@
         const status = action === 'mark-played' ? 'played' : 'skipped';
         const nextStatus = getPlayStatus(id) === status ? '' : status;
         setPlayStatus(id, nextStatus);
-        render();
+        rerenderKeepingListScroll();
         message(nextStatus ? `已标记为${nextStatus === 'played' ? '已玩过' : '跳过'}` : '已取消游玩标记', 'info');
       }
       else if (action === 'clear-play-status') {
         const id = button.dataset.playId || currentPlay?.id || '';
         setPlayStatus(id, '');
-        render();
+        rerenderKeepingListScroll();
         message('已清除游玩标记', 'info');
       }
       else if (action === 'open-experimental') openChildView('experimental');
