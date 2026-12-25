@@ -2293,9 +2293,16 @@
   }
 
   function createBall() {
-    if (floatingBall?.isConnected) return;
+    if (!root?.isConnected) createPanel();
+    if (floatingBall?.isConnected) {
+      if (root?.isConnected && floatingBall.parentElement !== root) root.append(floatingBall);
+      return;
+    }
     floatingBall = document.querySelector(`#${BALL_ID}`) || null;
-    if (floatingBall?.isConnected) return;
+    if (floatingBall?.isConnected) {
+      if (root?.isConnected && floatingBall.parentElement !== root) root.append(floatingBall);
+      return;
+    }
     floatingBall?.remove();
     floatingBall = html('button', { id: BALL_ID, class: 'xjc-floating-ball', type: 'button', 'aria-label': `打开${DISPLAY_NAME}`, title: DISPLAY_NAME });
     floatingBall.innerHTML = '<svg viewBox="0 0 48 48" aria-hidden="true"><g transform="translate(0 3)"><path d="M24 5 28.8 16.2 41 17.3 31.8 25.3 34.6 37.2 24 31 13.4 37.2 16.2 25.3 7 17.3 19.2 16.2Z"/><path d="M18 21h12M18 26h8"/></g></svg>';
@@ -2303,7 +2310,7 @@
     floatingBall.style.bottom = `${Math.max(8, Number(settings.floatingBallPosition.bottom) || 24)}px`;
     floatingBall.addEventListener('click', openPanel);
     makeBallDraggable();
-    document.body.append(floatingBall);
+    (root?.isConnected ? root : document.body).append(floatingBall);
   }
 
   function makeBallDraggable() {

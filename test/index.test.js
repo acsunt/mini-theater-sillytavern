@@ -110,6 +110,30 @@ test('panel and loading styles stay opaque and visible', () => {
   assert.match(css, /@keyframes xjc-spin/);
 });
 
+test('overlay is positioned inside a viewport-sized fixed root for native SillyTavern', () => {
+  const css = fs.readFileSync(path.join(import.meta.dirname, '..', 'style.css'), 'utf8');
+  const rootRule = css.match(/\.xjc-root\s*\{[^}]*\}/)?.[0] || '';
+  assert.match(rootRule, /position:\s*fixed/);
+  assert.match(rootRule, /width:\s*100vw/);
+  assert.match(rootRule, /height:\s*100vh/);
+  assert.match(rootRule, /height:\s*100dvh/);
+  assert.match(rootRule, /transform:\s*none !important/);
+  assert.match(rootRule, /pointer-events:\s*none/);
+  assert.match(css, /\.xjc-root > \.xjc-panel, \.xjc-root > \.xjc-floating-ball\s*\{[^}]*pointer-events:\s*auto/);
+  const panelRule = css.match(/\.xjc-panel\s*\{[^}]*\}/)?.[0] || '';
+  assert.match(panelRule, /position:\s*relative/);
+  assert.match(panelRule, /transform:\s*none/);
+  const ballRule = css.match(/^\.xjc-floating-ball\s*\{[^}]*\}/m)?.[0] || '';
+  assert.match(ballRule, /position:\s*absolute/);
+  assert.match(ballRule, /touch-action:\s*none/);
+  const createBall = section('function createBall', 'function makeBallDraggable');
+  assert.match(createBall, /if \(!root\?\.isConnected\) createPanel\(\)/);
+  assert.match(createBall, /\(root\?\.isConnected \? root : document\.body\)\.append\(floatingBall\)/);
+  assert.match(css, /\.xjc-list\s*\{[^}]*touch-action:\s*pan-y/);
+  const contentRule = css.match(/\.xjc-content\s*\{[^}]*\}/)?.[0] || '';
+  assert.match(contentRule, /touch-action:\s*pan-y/);
+});
+
 test('null children and play continuations are normalized before rendering', () => {
   assert.match(source, /child != null && child !== false/);
   assert.match(source, /function normalizePlay\(value, bundleContinuationsIncluded = false\)/);

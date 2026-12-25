@@ -72,15 +72,32 @@
 }
 
 .xjc-panel[hidden], .xjc-floating-ball[hidden] { display: none !important; }
-.xjc-panel {
+.xjc-root {
   position: fixed;
+  top: 0;
+  left: 0;
   z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  transform: none !important;
+  perspective: none !important;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+.xjc-root > .xjc-panel, .xjc-root > .xjc-floating-ball { pointer-events: auto; }
+.xjc-panel {
+  position: relative;
+  z-index: 1;
   isolation: isolate;
-  top: 50%;
-  left: 50%;
+  top: auto;
+  left: auto;
   right: auto;
   bottom: auto;
-  transform: translate(-50%, -50%);
+  transform: none;
   display: flex;
   flex-direction: column;
   width: min(440px, calc(100vw - 32px));
@@ -329,6 +346,8 @@
   line-height: 1.7;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
   box-shadow: inset 0 1px 3px rgba(0,0,0,.22), 0 4px 14px rgba(0,0,0,.16);
 }
 .xjc-actions {
@@ -444,7 +463,7 @@
 .xjc-active-filters span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .xjc-clear-filters { flex: 0 0 auto; min-height: 28px; padding: 2px 8px; border: 1px solid var(--xjc-border); border-radius: 6px; background: transparent; color: var(--xjc-text); cursor: pointer; }
 .xjc-clear-filters:hover, .xjc-clear-filters:focus-visible { color: var(--xjc-accent); border-color: var(--xjc-accent); }
-.xjc-list { display: block; flex: 1 1 auto; min-height: 0; overflow-y: auto; margin-top: 0; padding-top: 0; }
+.xjc-list { display: block; flex: 1 1 auto; min-height: 0; overflow-y: auto; margin-top: 0; padding-top: 0; touch-action: pan-y; -webkit-overflow-scrolling: touch; }
 .xjc-detail-nav { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 8px 0; }
 .xjc-detail-nav button { display: grid; place-items: center; min-width: 34px; min-height: 32px; border: 1px solid var(--xjc-border); border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
 .xjc-detail-nav button:disabled { cursor: default; opacity: .45; }
@@ -501,7 +520,7 @@
 .xjc-site-label { align-items: center; }
 .xjc-site-label > span { flex: 0 0 auto; white-space: nowrap; }
 .xjc-site-label input { width: min(360px, 100%); max-width: 360px; box-sizing: border-box; }
-.xjc-floating-ball { position: fixed; z-index: 9999; right: 20px; bottom: 24px; width: 46px; height: 46px; border: 1px solid var(--xjc-border); border-radius: 50%; background: var(--xjc-panel); color: var(--xjc-text); box-shadow: 0 4px 16px rgba(0,0,0,.3); cursor: pointer; }
+.xjc-floating-ball { position: absolute; z-index: 1; right: 20px; bottom: 24px; width: 46px; height: 46px; border: 1px solid var(--xjc-border); border-radius: 50%; background: var(--xjc-panel); color: var(--xjc-text); box-shadow: 0 4px 16px rgba(0,0,0,.3); cursor: pointer; touch-action: none; }
 .xjc-setting-label { display: flex; align-items: center; gap: 8px; }
 .xjc-setting-label span { flex: 1; }
 .xjc-floating-ball svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
@@ -511,7 +530,7 @@
 .xjc-header .xjc-close-button { min-width: 34px; min-height: 34px; padding: 0; }
 .xjc-header .xjc-preference-button { min-width: 28px; min-height: 30px; padding: 3px 4px; font-size: 1em; }
 @media (max-width: 600px) {
-  .xjc-panel { top: 50%; left: 50%; right: auto; bottom: auto; transform: translate(-50%, -50%); width: calc(100vw - 16px); max-height: min(calc(100dvh - 24px), 860px); padding: 12px; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+  .xjc-panel { top: auto; left: auto; right: auto; bottom: auto; transform: none; width: calc(100vw - 16px); max-height: min(calc(100dvh - 24px), 860px); padding: 12px; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
   .xjc-panel.is-detail { height: min(calc(100dvh - 24px), 860px); }
   .xjc-header { gap: 2px; }
   .xjc-preference-nav { gap: 0; }
