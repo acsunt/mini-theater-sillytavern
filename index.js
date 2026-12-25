@@ -494,7 +494,7 @@
       favorites: normalizeIdList(value?.favorites),
       bookmarks: normalizeIdList(value?.bookmarks),
       playStatus,
-      cardActionsHidden: value?.cardActionsHidden === true,
+      cardActionsVisible: value?.cardActionsVisible === true,
     };
   }
 
@@ -535,12 +535,12 @@
   }
 
   function cardActionsHidden() {
-    return preferences().cardActionsHidden === true;
+    return preferences().cardActionsVisible !== true;
   }
 
   function setCardActionsHidden(hidden) {
     const current = preferences();
-    savePreferences({ ...current, cardActionsHidden: Boolean(hidden) });
+    savePreferences({ ...current, cardActionsVisible: !hidden });
   }
 
   function setPlayStatus(id, status) {
@@ -1345,11 +1345,11 @@
     ]);
     const actionsHidden = cardActionsHidden();
     const eyeButton = html('button', {
-      class: `xjc-icon-button xjc-visibility-button${actionsHidden ? ' is-active' : ''}`,
+      class: `xjc-icon-button xjc-visibility-button${!actionsHidden ? ' is-active' : ''}`,
       type: 'button',
       'data-action': 'toggle-card-actions',
       'aria-label': actionsHidden ? '显示列表标记按钮' : '隐藏列表标记按钮',
-      'aria-pressed': String(actionsHidden),
+      'aria-pressed': String(!actionsHidden),
       title: actionsHidden ? '显示列表标记按钮' : '隐藏列表标记按钮',
     }, [html('span', { class: `fa-solid ${actionsHidden ? 'fa-eye-slash' : 'fa-eye'}`, 'aria-hidden': 'true' })]);
     const showListTools = Boolean(token() && !currentPlay && !detailLoading && !detailError);

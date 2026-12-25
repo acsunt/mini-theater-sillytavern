@@ -309,7 +309,8 @@ test('detail copy buttons are icon-only inside the content box top-right', () =>
   assert.doesNotMatch(css, /\.xjc-content-head/);
   assert.match(css, /\.xjc-icon-copy\s*\{[^}]*position:\s*absolute[^}]*top:\s*4px[^}]*right:\s*4px/);
   assert.match(css, /\.xjc-icon-copy\s*\{[^}]*width:\s*22px[^}]*height:\s*22px/);
-  assert.match(css, /\.xjc-detail-block \.xjc-content-wrap > \.xjc-content\s*\{[^}]*padding-right:\s*28px/);
+  assert.match(css, /\.xjc-detail-block \.xjc-content-wrap > \.xjc-content\s*\{[^}]*padding-right:\s*12px/);
+  assert.match(css, /\.xjc-detail-block \.xjc-content-wrap > \.xjc-content::before\s*\{[^}]*float:\s*right[^}]*width:\s*26px[^}]*height:\s*1\.7em/);
 });
 
 test('list cards show the first content line and footer actions', () => {
@@ -344,6 +345,7 @@ test('list cards show the first content line and footer actions', () => {
   assert.match(css, /\.xjc-row-icon svg/);
   assert.match(css, /\.xjc-card \.xjc-card-content-row \.xjc-card-row-text\s*\{[^}]*white-space:\s*nowrap/);
   assert.match(css, /\.xjc-card \.xjc-card-summary-row\s*\{[^}]*color:\s*var\(--xjc-muted\)/);
+  assert.match(css, /\.xjc-card \.xjc-card-summary-row \.xjc-card-row-text\s*\{[^}]*display:\s*block[^}]*white-space:\s*nowrap[^}]*text-overflow:\s*ellipsis/);
 });
 
 test('author and category are separated by a divider in list and detail', () => {
@@ -417,8 +419,14 @@ test('preference summary menu switches between four mark views', () => {
 });
 
 test('eye button hides list mark actions and floats utilities onto content row', () => {
-  assert.match(source, /cardActionsHidden: value\?\.cardActionsHidden === true/);
+  assert.match(source, /cardActionsVisible: value\?\.cardActionsVisible === true/);
+  assert.match(source, /function cardActionsHidden\(\) \{\s*return preferences\(\)\.cardActionsVisible !== true;/);
   assert.match(source, /function setCardActionsHidden/);
+  assert.match(source, /cardActionsVisible: !hidden/);
+  const render = section('function render()', 'function renderLogin');
+  assert.match(render, /const actionsHidden = cardActionsHidden\(\)/);
+  assert.match(render, /xjc-icon-button xjc-visibility-button\$\{!actionsHidden \? ' is-active' : ''\}/);
+  assert.match(render, /'aria-pressed': String\(!actionsHidden\)/);
   const handler = section("else if (action === 'toggle-card-actions'", "else if (action === 'preference-view'");
   assert.match(handler, /setCardActionsHidden\(!cardActionsHidden\(\)\)/);
   assert.match(handler, /rerenderKeepingListScroll\(\)/);

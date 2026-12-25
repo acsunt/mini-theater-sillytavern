@@ -297,7 +297,8 @@
 .xjc-detail-body.is-natural { flex: 0 1 auto; min-height: 0; }
 .xjc-detail-block { display: flex; flex: 1 1 0; flex-direction: column; min-height: 0; overflow: hidden; overscroll-behavior: contain; }
 .xjc-content-wrap { position: relative; display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
-.xjc-detail-block .xjc-content-wrap > .xjc-content { flex: 1 1 auto; min-height: 0; max-height: none; margin: 0; overflow: auto; overscroll-behavior: contain; padding-right: 28px; }
+.xjc-detail-block .xjc-content-wrap > .xjc-content { flex: 1 1 auto; min-height: 0; max-height: none; margin: 0; overflow: auto; overscroll-behavior: contain; padding-right: 12px; }
+.xjc-detail-block .xjc-content-wrap > .xjc-content::before { content: ''; float: right; width: 26px; height: 1.7em; }
 .xjc-continuations-title { flex: 0 0 auto; margin: 0; font-size: 1em; }
 .xjc-detail-continuation-block { gap: 6px; }
 .xjc-continuation { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; margin-bottom: 0; overflow: hidden; }
@@ -386,7 +387,7 @@
 .xjc-card .xjc-card-author-row { align-items: center; color: var(--xjc-muted); font-size: .82em; }
 .xjc-card .xjc-card-author-row .xjc-row-icon { margin-top: 0; }
 .xjc-card .xjc-card-summary-row { color: var(--xjc-muted); font-size: .88em; }
-.xjc-card .xjc-card-summary-row .xjc-card-row-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; }
+.xjc-card .xjc-card-summary-row .xjc-card-row-text { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .xjc-card .xjc-card-content-row { color: var(--xjc-text); font-size: .9em; }
 .xjc-card .xjc-card-content-row .xjc-card-row-text { white-space: nowrap; }
 .xjc-card strong { color: var(--xjc-text) !important; }
