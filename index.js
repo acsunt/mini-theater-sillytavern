@@ -617,6 +617,12 @@
     return summary;
   }
 
+  function firstContentLine(play) {
+    const content = displayText(play?.content) || displayText(play?.contentPreview);
+    const line = content.split(/\r?\n/).map((item) => item.trim()).find(Boolean) || '';
+    return line || listSummary(play);
+  }
+
   function iconButton(action, iconClass, label, active = false, playId = '') {
     const attrs = {
       class: `xjc-icon-button${active ? ' is-active' : ''}`,
@@ -667,16 +673,25 @@
         html('strong', { text: displayText(play.title, `未命名${DISPLAY_NAME}`) }),
         html('span', { text: authorCategoryText(play) }),
       ]);
-      const summary = listSummary(play);
-      if (summary !== '暂无简介') main.append(html('small', { text: summary }));
+      const contentLine = firstContentLine(play);
+      if (contentLine && contentLine !== '暂无简介') {
+        main.append(html('small', { class: 'xjc-card-content-line', text: contentLine }));
+      }
       const status = getPlayStatus(id);
       return html('article', { class: 'xjc-card-wrap' }, [
         main,
-        html('div', { class: 'xjc-card-actions' }, [
-          iconButton('toggle-bookmark', 'fa-bookmark', isPreferenceMarked('bookmarks', id) ? '取消书签' : '添加书签', isPreferenceMarked('bookmarks', id), id),
-          iconButton('toggle-favorite', 'fa-star', isPreferenceMarked('favorites', id) ? '取消收藏' : '添加收藏', isPreferenceMarked('favorites', id), id),
-          iconButton('mark-played', 'fa-circle-check', status === 'played' ? '取消已玩过' : '标记为已玩过', status === 'played', id),
-          iconButton('mark-skipped', 'fa-forward', status === 'skipped' ? '取消跳过' : '标记为跳过', status === 'skipped', id),
+        html('div', { class: 'xjc-card-footer' }, [
+          html('div', { class: 'xjc-card-actions' }, [
+            iconButton('toggle-bookmark', 'fa-bookmark', isPreferenceMarked('bookmarks', id) ? '取消书签' : '添加书签', isPreferenceMarked('bookmarks', id), id),
+            iconButton('toggle-favorite', 'fa-star', isPreferenceMarked('favorites', id) ? '取消收藏' : '添加收藏', isPreferenceMarked('favorites', id), id),
+            iconButton('mark-played', 'fa-circle-check', status === 'played' ? '取消已玩过' : '标记为已玩过', status === 'played', id),
+            iconButton('mark-skipped', 'fa-forward', status === 'skipped' ? '取消跳过' : '标记为跳过', status === 'skipped', id),
+          ]),
+          html('div', { class: 'xjc-card-utility' }, [
+            iconButton('copy-play', 'fa-copy', '复制正文', false, id),
+            iconButton('fill-play', 'fa-pen-to-square', '填入正文', false, id),
+            iconButton('send-play', 'fa-paper-plane', '发送正文', false, id),
+          ]),
         ]),
       ]);
     });
@@ -1340,6 +1355,33 @@
     }
   }
 
+  function scheduleDetailBalance() {
+    window.requestAnimationFrame(() => {
+      if (disposed || !panel?.isConnected) return;
+      const body = panel.querySelector('.xjc-detail-body');
+      if (!body) return;
+      const blocks = [...body.querySelectorAll('.xjc-detail-block')];
+      if (!blocks.length) return;
+      blocks.forEach((block) => { block.style.flex = ''; block.style.maxHeight = ''; });
+      body.classList.remove('is-natural');
+      if (blocks.length < 2) return;
+      const total = body.clientHeight;
+      if (!total) return;
+      const half = total / 2;
+      const needsHalf = blocks.map((block) => block.scrollHeight > half * 0.92);
+      if (!needsHalf[0] && !needsHalf[1]) {
+        blocks.forEach((block) => { block.style.flex = '0 0 auto'; });
+        body.classList.add('is-natural');
+      } else if (needsHalf[0] && !needsHalf[1]) {
+        blocks[0].style.flex = '1 1 auto';
+        blocks[1].style.flex = '0 0 auto';
+      } else if (!needsHalf[0] && needsHalf[1]) {
+        blocks[0].style.flex = '0 0 auto';
+        blocks[1].style.flex = '1 1 auto';
+      }
+    });
+  }
+
   function renderDetail() {
     const play = currentPlay;
     if (!play) {
@@ -1355,26 +1397,40 @@
       }, [html('span', { class: 'fa-solid fa-chevron-left', 'aria-hidden': 'true' })]),
       html('h2', { text: displayText(play.title, `未命名${DISPLAY_NAME}`) }),
     ]));
-    panel.append(html('p', { class: 'xjc-meta', text: authorCategoryText(play) }));
+    if (detailParentView === 'random') {
+      panel.append(html('div', { class: 'xjc-random-modes xjc-detail-random-modes' }, [
+        html('button', { type: 'button', class: randomMode === 'repeatable' ? 'xjc-primary' : '', 'data-action': 'random-mode-repeatable', 'aria-label': '完全随机继续抽取', title: '完全随机继续抽取', text: '完全随机' }),
+        html('button', { type: 'button', class: randomMode === 'unique' ? 'xjc-primary' : '', 'data-action': 'random-mode-unique', 'aria-label': '不重复随机继续抽取', title: '不重复随机继续抽取', text: '不重复随机' }),
+      ]));
+    }
+    const content = displayText(play.content || play.contentPreview);
+    panel.append(html('div', { class: 'xjc-detail-meta-row' }, [
+      html('span', { class: 'xjc-meta xjc-detail-meta', text: authorCategoryText(play) }),
+      html('span', { class: 'xjc-word-count', text: `${content.length}字` }),
+    ]));
     const summary = displayText(play.summary);
     if (summary) panel.append(html('p', { class: 'xjc-summary', text: summary }));
-    const content = displayText(play.content || play.contentPreview);
     const detailIndex = listSnapshotIds.indexOf(String(play.id));
-      const previousDisabled = detailIndex <= 0;
+    const previousDisabled = detailIndex <= 0;
     const nextDisabled = detailIndex < 0 || detailIndex >= listSnapshotIds.length - 1;
-    panel.append(html('p', { class: 'xjc-meta', text: `字数：${content.length}` }));
-    panel.append(html('pre', { class: 'xjc-content', text: content || '暂无正文' }));
+    const detailBody = html('div', { class: `xjc-detail-body${detailContinuations.length ? '' : ' is-single'}` });
+    detailBody.append(html('div', { class: 'xjc-detail-block xjc-detail-content-block' }, [
+      html('pre', { class: 'xjc-content', text: content || '暂无正文' }),
+    ]));
     if (detailContinuations.length) {
-      panel.append(html('h3', { class: 'xjc-continuations-title', text: '续写' }));
+      const continuationChildren = [html('h3', { class: 'xjc-continuations-title', text: '续写' })];
       detailContinuations.forEach((continuation) => {
         const continuationContent = displayText(continuation.content);
         const children = [];
         if (displayText(continuation.summary)) children.push(html('p', { class: 'xjc-summary', text: displayText(continuation.summary) }));
         if (displayText(continuation.nickname)) children.push(html('p', { class: 'xjc-meta', text: `作者：${displayText(continuation.nickname)}` }));
         children.push(html('pre', { class: 'xjc-content xjc-continuation-content', text: continuationContent }));
-        panel.append(html('section', { class: 'xjc-continuation' }, children));
+        continuationChildren.push(html('section', { class: 'xjc-continuation' }, children));
       });
+      detailBody.append(html('div', { class: 'xjc-detail-block xjc-detail-continuation-block' }, continuationChildren));
     }
+    panel.append(detailBody);
+    scheduleDetailBalance();
     const playId = String(play.id);
     const status = getPlayStatus(playId);
     panel.append(html('div', { class: 'xjc-detail-preferences' }, [
@@ -1770,6 +1826,19 @@
           currentPage = Math.max(1, Math.min(requested, totalPages));
           pageInput = '';
           render();
+        }
+      }
+      else if (action === 'copy-play' || action === 'fill-play' || action === 'send-play') {
+        const play = allPlays.find((item) => String(item.id) === String(button.dataset.playId));
+        const text = displayText(play?.content || play?.contentPreview);
+        if (!text) { message('暂无正文', 'info'); return; }
+        if (action === 'copy-play') { await navigator.clipboard.writeText(text); message('已复制'); }
+        else if (action === 'fill-play') { fill(text); message('已填入聊天输入框'); }
+        else if (action === 'send-play' && !sendBusy) {
+          sendBusy = true;
+          button.disabled = true;
+          try { await send(text); message('已发送'); }
+          finally { sendBusy = false; button.disabled = false; }
         }
       }
       else if (button.dataset.playId) await openPlay(button.dataset.playId);

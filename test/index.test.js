@@ -223,6 +223,82 @@ test('download completion becomes visible before persistence and progress phases
   assert.match(source, /phase: 'parsing'/);
 });
 
+test('random detail header keeps both extraction buttons for continuous picks', () => {
+  const detail = section('function renderDetail', 'async function loadPlays');
+  assert.match(detail, /detailParentView === 'random'/);
+  assert.match(detail, /xjc-detail-random-modes/);
+  assert.match(detail, /random-mode-repeatable/);
+  assert.match(detail, /random-mode-unique/);
+  const randomModesAt = detail.indexOf('xjc-detail-random-modes');
+  const metaRowAt = detail.indexOf('xjc-detail-meta-row');
+  assert.ok(randomModesAt >= 0 && metaRowAt > randomModesAt, 'random buttons should sit at the top of detail');
+  const handler = section("else if (action === 'random-mode-repeatable'", "else if (action === 'clear-random-seen'");
+  assert.match(handler, /await pickRandomAndOpen\(randomMode\)/);
+  const css = fs.readFileSync(path.join(import.meta.dirname, '..', 'style.css'), 'utf8');
+  assert.match(css, /\.xjc-random-modes\.xjc-detail-random-modes/);
+});
+
+test('word count is concise and shares the author/category row', () => {
+  const detail = section('function renderDetail', 'async function loadPlays');
+  assert.doesNotMatch(detail, /字数：/);
+  assert.match(detail, /xjc-detail-meta-row/);
+  assert.match(detail, /\$\{content\.length\}字/);
+  assert.match(detail, /xjc-detail-meta/);
+  assert.match(detail, /xjc-word-count/);
+  const css = fs.readFileSync(path.join(import.meta.dirname, '..', 'style.css'), 'utf8');
+  assert.match(css, /\.xjc-detail-meta-row\s*\{[^}]*display:\s*flex/);
+  assert.match(css, /\.xjc-detail-meta-row\s*\{[^}]*justify-content:\s*space-between/);
+  assert.match(css, /\.xjc-word-count\s*\{[^}]*white-space:\s*nowrap/);
+});
+
+test('search field fits the placeholder and filter dropdowns share remaining width', () => {
+  const css = fs.readFileSync(path.join(import.meta.dirname, '..', 'style.css'), 'utf8');
+  assert.match(css, /\.xjc-search-field\s*\{[^}]*flex:\s*0 0 auto[^}]*width:\s*calc\(10em \+ 22px\)/);
+  const selectRule = css.match(/\.xjc-toolbar select\s*\{[^}]*flex:\s*1 1 0[^}]*\}/)?.[0] || '';
+  assert.match(selectRule, /text-align:\s*center/);
+  assert.match(selectRule, /text-align-last:\s*center/);
+  assert.match(css, /\.xjc-toolbar select option\s*\{[^}]*text-align:\s*left/);
+  assert.match(css, /\.xjc-search-field input:not\(:placeholder-shown\)/);
+});
+
+test('detail content and continuations split available space and rebalance when short', () => {
+  const detail = section('function renderDetail', 'async function loadPlays');
+  assert.match(detail, /xjc-detail-body/);
+  assert.match(detail, /xjc-detail-content-block/);
+  assert.match(detail, /xjc-detail-continuation-block/);
+  assert.match(detail, /scheduleDetailBalance\(\)/);
+  const balance = section('function scheduleDetailBalance', 'function renderDetail');
+  assert.match(balance, /blocks\.length < 2/);
+  assert.match(balance, /needsHalf/);
+  assert.match(balance, /is-natural/);
+  assert.match(balance, /style\.flex = '0 0 auto'/);
+  const css = fs.readFileSync(path.join(import.meta.dirname, '..', 'style.css'), 'utf8');
+  assert.match(css, /\.xjc-detail-body\s*\{[^}]*display:\s*flex[^}]*flex-direction:\s*column/);
+  assert.match(css, /\.xjc-detail-block\s*\{[^}]*flex:\s*1 1 50%[^}]*overflow:\s*auto/);
+  assert.match(css, /\.xjc-detail-block \.xjc-content\s*\{[^}]*max-height:\s*none/);
+});
+
+test('list cards show the first content line and footer actions', () => {
+  const firstLine = section('function firstContentLine', 'function iconButton');
+  assert.match(firstLine, /split\(\/\\r\?\\n\//);
+  assert.match(firstLine, /listSummary\(play\)/);
+  const list = section('function renderList', 'function clearSession');
+  assert.match(list, /firstContentLine\(play\)/);
+  assert.match(list, /xjc-card-content-line/);
+  assert.match(list, /xjc-card-footer/);
+  assert.match(list, /copy-play/);
+  assert.match(list, /fill-play/);
+  assert.match(list, /send-play/);
+  const actions = section("else if (action === 'copy-play'", "else if (button.dataset.playId)");
+  assert.match(actions, /allPlays\.find/);
+  assert.match(actions, /navigator\.clipboard\.writeText/);
+  assert.match(actions, /fill\(text\)/);
+  assert.match(actions, /await send\(text\)/);
+  const css = fs.readFileSync(path.join(import.meta.dirname, '..', 'style.css'), 'utf8');
+  assert.match(css, /\.xjc-card-footer\s*\{[^}]*justify-content:\s*space-between/);
+  assert.match(css, /\.xjc-card small\.xjc-card-content-line\s*\{[^}]*white-space:\s*nowrap/);
+});
+
 test('plugin lifecycle invalidates async work and removes entry points', () => {
   assert.match(source, /sessionGeneration \+= 1;[\s\S]*detailRequestGeneration \+= 1;[\s\S]*abortDownload\(\)/);
   assert.match(source, /function dispose\(\)/);
