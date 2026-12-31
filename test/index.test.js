@@ -527,3 +527,8 @@ test('plugin lifecycle invalidates async work and removes entry points', () => {
   assert.match(source, /function dispose\(\)/);
   assert.match(source, /root = null;[\s\S]*panel = null/);
 });
+
+test('floating ball captures pointer during drag', () => {
+  const drag = section('function makeBallDraggable', 'function removeBall');
+  assert.match(drag, /floatingBall\.setPointerCapture\?\.\(event\.pointerId\)/);
+});

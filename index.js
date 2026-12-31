@@ -2330,6 +2330,7 @@
       startRight = window.innerWidth - rect.right;
       startBottom = window.innerHeight - rect.bottom;
       floatingBall.classList.add('is-dragging');
+      try { floatingBall.setPointerCapture?.(event.pointerId); } catch { /* ignore */ }
       event.preventDefault();
     };
     const move = (event) => {
