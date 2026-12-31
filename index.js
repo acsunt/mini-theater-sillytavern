@@ -800,23 +800,18 @@
       message('这篇小剧场已不在本地列表中。', 'info');
       return;
     }
+    /* 定位只切回全部列表并滚到目标卡片，排序方式、搜索/分类/作者筛选、每页数量等列表状态都保持不变。 */
     preferenceView = 'all';
     preferenceMenuOpen = false;
     themeMenuOpen = false;
-    categoryFilter = '';
-    categoryDraft = '';
-    authorFilter = '';
-    authorDraft = '';
-    searchText = '';
-    searchDraft = '';
-    pageInput = '';
     const items = visiblePlays();
     const index = items.findIndex((play) => String(play.id) === id);
     if (index < 0) {
-      message('没有在列表中找到这篇小剧场。', 'info');
+      message('没有在当前筛选条件下找到这篇小剧场。', 'info');
       return;
     }
     currentPage = Math.floor(index / pageSize) + 1;
+    pageInput = '';
     listScrollTop = 0;
     render();
     const list = panel?.querySelector('[data-list]');

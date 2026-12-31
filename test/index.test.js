@@ -548,9 +548,10 @@ test('bookmark view cards provide a locate button that jumps back to the list po
   assert.match(list, /has-float-locate/);
   const locate = section('function locatePlayInList', 'function cardIcon');
   assert.match(locate, /preferenceView = 'all'/);
-  assert.match(locate, /categoryFilter = ''/);
-  assert.match(locate, /authorFilter = ''/);
-  assert.match(locate, /searchText = ''/);
+  assert.doesNotMatch(locate, /categoryFilter = ''/);
+  assert.doesNotMatch(locate, /authorFilter = ''/);
+  assert.doesNotMatch(locate, /searchText = ''/);
+  assert.doesNotMatch(locate, /setSortMode/);
   assert.match(locate, /currentPage = Math\.floor\(index \/ pageSize\) \+ 1/);
   assert.match(locate, /list\.scrollTop \+=/);
   assert.match(locate, /xjc-card-locate-flash/);
