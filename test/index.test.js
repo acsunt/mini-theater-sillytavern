@@ -561,6 +561,29 @@ test('bookmark view cards provide a locate button that jumps back to the list po
   assert.match(css, /has-float-locate/);
 });
 
+test('header sort button cycles created/updated time in both directions and persists locally', () => {
+  assert.match(source, /const DEFAULT_SORT_MODE = 'createdDesc'/);
+  assert.match(source, /id: 'createdDesc', field: 'createdAt', direction: 'desc'/);
+  assert.match(source, /id: 'createdAsc', field: 'createdAt', direction: 'asc'/);
+  assert.match(source, /id: 'updatedDesc', field: 'updatedAt', direction: 'desc'/);
+  assert.match(source, /id: 'updatedAsc', field: 'updatedAt', direction: 'asc'/);
+  assert.match(source, /sortMode: SORT_MODE_IDS\.includes\(value\?\.sortMode\) \? value\.sortMode : DEFAULT_SORT_MODE/);
+  assert.match(source, /function sortMode\(\)/);
+  assert.match(source, /function setSortMode\(mode\)/);
+  assert.match(source, /function nextSortMode\(\)/);
+  assert.match(source, /function sortPlays\(items\)/);
+  const visible = section('function visiblePlays', 'function categories');
+  assert.match(visible, /return sortPlays\(allPlays\.filter\(/);
+  const render = section('function render()', 'function renderLogin');
+  assert.match(render, /const currentSort = sortModeInfo\(\)/);
+  assert.match(render, /'data-action': 'cycle-sort'/);
+  assert.match(render, /'data-sort-mode': currentSort\.id/);
+  assert.match(render, /showListTools \? sortButton : null/);
+  assert.match(source, /else if \(action === 'cycle-sort'\)[\s\S]*setSortMode\(nextSortMode\(\)\)[\s\S]*currentPage = 1[\s\S]*render\(\)/);
+  const css = fs.readFileSync(path.join(import.meta.dirname, '..', 'style.css'), 'utf8');
+  assert.match(css, /\.xjc-icon-button\.xjc-sort-button\s*\{/);
+});
+
 test('floating ball captures pointer during drag', () => {
   const drag = section('function makeBallDraggable', 'function removeBall');
   assert.match(drag, /floatingBall\.setPointerCapture\?\.\(event\.pointerId\)/);

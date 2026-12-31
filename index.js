@@ -20,6 +20,14 @@
   const BUNDLE_PENDING_STORE = 'pending';
   const CACHE_SCHEMA_VERSION = 2;
   const PREFERENCES_KEY = 'xjc-chajian.play-preferences.v1';
+  const SORT_MODES = [
+    { id: 'createdDesc', field: 'createdAt', direction: 'desc', fieldIcon: 'fa-upload', directionIcon: 'fa-arrow-down-long', label: '上传时间（新→旧）' },
+    { id: 'createdAsc', field: 'createdAt', direction: 'asc', fieldIcon: 'fa-upload', directionIcon: 'fa-arrow-up-long', label: '上传时间（旧→新）' },
+    { id: 'updatedDesc', field: 'updatedAt', direction: 'desc', fieldIcon: 'fa-clock-rotate-left', directionIcon: 'fa-arrow-down-long', label: '更新时间（新→旧）' },
+    { id: 'updatedAsc', field: 'updatedAt', direction: 'asc', fieldIcon: 'fa-clock-rotate-left', directionIcon: 'fa-arrow-up-long', label: '更新时间（旧→新）' },
+  ];
+  const SORT_MODE_IDS = SORT_MODES.map((mode) => mode.id);
+  const DEFAULT_SORT_MODE = 'createdDesc';
   const DEFAULT_API = 'https://mini-theater-review-loop.pages.dev';
   const DISPLAY_NAME = '不知名小剧场';
   const DEFAULT_SETTINGS = {
@@ -496,6 +504,7 @@
       playStatus,
       cardActionsVisible: value?.cardActionsVisible === true,
       themeMode: ['tavern', 'dark', 'light'].includes(value?.themeMode) ? value.themeMode : 'tavern',
+      sortMode: SORT_MODE_IDS.includes(value?.sortMode) ? value.sortMode : DEFAULT_SORT_MODE,
     };
   }
 
@@ -555,6 +564,41 @@
     applyTheme();
   }
 
+  function sortMode() {
+    return preferences().sortMode || DEFAULT_SORT_MODE;
+  }
+
+  function sortModeInfo() {
+    return SORT_MODES.find((mode) => mode.id === sortMode()) || SORT_MODES[0];
+  }
+
+  function setSortMode(mode) {
+    if (!SORT_MODE_IDS.includes(mode)) return;
+    const current = preferences();
+    savePreferences({ ...current, sortMode: mode });
+  }
+
+  function nextSortMode() {
+    const index = SORT_MODES.findIndex((mode) => mode.id === sortMode());
+    return SORT_MODES[(index + 1) % SORT_MODES.length].id;
+  }
+
+  function playTimeValue(play, field) {
+    const raw = displayText(play?.[field]);
+    const time = Date.parse(raw);
+    return Number.isFinite(time) ? time : 0;
+  }
+
+  function sortPlays(items) {
+    const mode = sortModeInfo();
+    const direction = mode.direction === 'asc' ? 1 : -1;
+    return [...items].sort((left, right) => {
+      const diff = playTimeValue(left, mode.field) - playTimeValue(right, mode.field);
+      if (diff !== 0) return diff * direction;
+      return String(left.id).localeCompare(String(right.id));
+    });
+  }
+
   function colorLuminance(value) {
     const text = String(value || '').trim();
     const rgb = text.match(/^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i);
@@ -608,7 +652,7 @@
     const prefs = preferences();
     const bookmarkIds = new Set(prefs.bookmarks);
     const favoriteIds = new Set(prefs.favorites);
-    return allPlays.filter((play) => {
+    return sortPlays(allPlays.filter((play) => {
       const id = String(play.id);
       if (preferenceView === 'bookmarks' && !bookmarkIds.has(id)) return false;
       if (preferenceView === 'favorites' && !favoriteIds.has(id)) return false;
@@ -620,7 +664,7 @@
       if (!query) return true;
       return [play.title, play.authorName, categories.join(' '), play.summary, play.contentPreview]
         .some((value) => String(value || '').toLowerCase().includes(query));
-    });
+    }));
   }
 
   function categories() {
@@ -1547,10 +1591,23 @@
         html('span', { text: label }),
       ]))) : null,
     ]);
+    const currentSort = sortModeInfo();
+    const sortButton = html('button', {
+      class: 'xjc-icon-button xjc-sort-button',
+      type: 'button',
+      'data-action': 'cycle-sort',
+      'data-sort-mode': currentSort.id,
+      'aria-label': `排序：${currentSort.label}`,
+      title: `排序：${currentSort.label}（点击切换）`,
+    }, [
+      html('span', { class: `fa-solid ${currentSort.fieldIcon} xjc-sort-field-icon`, 'aria-hidden': 'true' }),
+      html('span', { class: `fa-solid ${currentSort.directionIcon} xjc-sort-dir-icon`, 'aria-hidden': 'true' }),
+    ]);
     const showListTools = Boolean(token() && !currentPlay && !detailLoading && !detailError);
     const title = html('div', { class: 'xjc-header' }, [
       showListTools ? preferenceMenu() : null,
       showListTools ? eyeButton : null,
+      showListTools ? sortButton : null,
       html('span', { class: 'xjc-world', text: displayText(world()?.name) }),
       displayText(username()) ? html('span', { class: 'xjc-user', text: displayText(username()), title: displayText(username()) }) : null,
       themeMenu,
@@ -2119,6 +2176,16 @@
       else if (action === 'toggle-card-actions') {
         setCardActionsHidden(!cardActionsHidden());
         rerenderKeepingListScroll();
+      }
+      else if (action === 'cycle-sort') {
+        setSortMode(nextSortMode());
+        preferenceMenuOpen = false;
+        themeMenuOpen = false;
+        currentPage = 1;
+        pageInput = '';
+        listScrollTop = 0;
+        render();
+        message(`已切换排序：${sortModeInfo().label}`, 'info');
       }
       else if (action === 'preference-view') {
         const view = button.dataset.view || 'all';

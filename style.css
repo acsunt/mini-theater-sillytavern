@@ -191,6 +191,9 @@
 .xjc-user { max-width: 110px; overflow: hidden; color: var(--xjc-muted); font-size: .9em; text-overflow: ellipsis; white-space: nowrap; }
 .xjc-icon-button { display: grid; place-items: center; min-width: 34px; min-height: 34px; margin-left: 0; padding: 4px 8px; color: var(--xjc-text); font-size: 1.1em; line-height: 1; }
 .xjc-preference-button, .xjc-visibility-button { min-width: 30px; min-height: 30px; padding: 4px 6px; font-size: 1em; }
+.xjc-icon-button.xjc-sort-button { display: inline-flex; align-items: center; justify-content: center; gap: 1px; min-width: 30px; min-height: 30px; padding: 3px 4px; font-size: .82em; }
+.xjc-sort-button .xjc-sort-field-icon { font-size: 1em; }
+.xjc-sort-button .xjc-sort-dir-icon { font-size: .8em; }
 .xjc-icon-button.is-active, .xjc-preference-button.is-active, .xjc-visibility-button.is-active {
   border-color: var(--xjc-accent);
   background: color-mix(in srgb, var(--xjc-accent) 18%, transparent);
