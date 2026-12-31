@@ -528,6 +528,39 @@ test('plugin lifecycle invalidates async work and removes entry points', () => {
   assert.match(source, /root = null;[\s\S]*panel = null/);
 });
 
+test('stale static bundles fall back to the API version check for new plays', () => {
+  const apiSnapshot = section('async function fetchApiSnapshot', 'async function mergePendingPlays');
+  assert.match(apiSnapshot, /api\.plays\(Boolean\(options\.fresh\)\)/);
+  assert.match(apiSnapshot, /fetchPlayContents\(/);
+  assert.match(apiSnapshot, /playMetaSignature\(old\) !== playMetaSignature\(play\)/);
+  const sync = section('async function syncPlays', 'async function openPlay');
+  assert.match(sync, /String\(entry\.version\) !== String\(check\.version\)/);
+  assert.match(sync, /fetchApiSnapshot\(check\.version, \{ fresh: check\.fresh \}\)/);
+  assert.match(sync, /hasPlayChanges\(allPlays, nextPlays\)/);
+  assert.match(source, /function fetchManifest\(/);
+  assert.match(source, /contents: \(ids\) => request\('\/api\/plays\/contents'/);
+});
+
+test('bookmark view cards provide a locate button that jumps back to the list position', () => {
+  const list = section('function renderList', 'function clearSession');
+  assert.match(list, /preferenceView === 'bookmarks'/);
+  assert.match(list, /iconButton\('locate-play', 'fa-location-crosshairs', '在全部列表中定位', false, id\)/);
+  assert.match(list, /has-float-locate/);
+  const locate = section('function locatePlayInList', 'function cardIcon');
+  assert.match(locate, /preferenceView = 'all'/);
+  assert.match(locate, /categoryFilter = ''/);
+  assert.match(locate, /authorFilter = ''/);
+  assert.match(locate, /searchText = ''/);
+  assert.match(locate, /currentPage = Math\.floor\(index \/ pageSize\) \+ 1/);
+  assert.match(locate, /list\.scrollTop \+=/);
+  assert.match(locate, /xjc-card-locate-flash/);
+  assert.match(source, /else if \(action === 'locate-play'\)[\s\S]*locatePlayInList\(button\.dataset\.playId\)/);
+  const css = fs.readFileSync(path.join(import.meta.dirname, '..', 'style.css'), 'utf8');
+  assert.match(css, /\.xjc-card-locate-flash \.xjc-card/);
+  assert.match(css, /@keyframes xjc-card-locate-flash/);
+  assert.match(css, /has-float-locate/);
+});
+
 test('floating ball captures pointer during drag', () => {
   const drag = section('function makeBallDraggable', 'function removeBall');
   assert.match(drag, /floatingBall\.setPointerCapture\?\.\(event\.pointerId\)/);

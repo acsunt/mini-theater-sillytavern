@@ -491,6 +491,14 @@
 .xjc-card-utility-float .xjc-icon-button { min-width: 22px; width: 22px; height: 22px; min-height: 22px; padding: 0; border-color: transparent; font-size: .78em; }
 .xjc-card-utility-float .xjc-icon-button:hover, .xjc-card-utility-float .xjc-icon-button:focus-visible { border-color: var(--xjc-accent); }
 .xjc-card-row.is-with-utility { box-sizing: border-box; padding-right: 78px; }
+.xjc-card-wrap.has-float-locate .xjc-card-row.is-with-utility,
+.xjc-card-wrap.is-actions-hidden.has-no-content-line.has-float-locate .xjc-card-summary-row { padding-right: 102px; }
+.xjc-card-locate-flash .xjc-card { animation: xjc-card-locate-flash 2.2s ease-out 1; }
+@keyframes xjc-card-locate-flash {
+  0% { box-shadow: 0 0 0 2px var(--xjc-accent), 0 0 14px color-mix(in srgb, var(--xjc-accent) 60%, transparent); }
+  70% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--xjc-accent) 45%, transparent); }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
 .xjc-card-title { font-size: 1.02em; line-height: 1.35; }
 .xjc-card-row { display: flex; align-items: flex-start; gap: 6px; min-width: 0; line-height: 1.45; }
 .xjc-card .xjc-card-row .xjc-card-row-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: inherit; }

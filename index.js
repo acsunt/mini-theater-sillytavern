@@ -654,6 +654,60 @@
     return next.some((play) => playSignature(currentById.get(String(play.id))) !== playSignature(play));
   }
 
+  function playMetaSignature(play) {
+    return JSON.stringify([
+      String(play?.id ?? ''),
+      displayText(play?.title),
+      displayText(play?.authorName),
+      categoryParts(play?.category),
+      displayText(play?.summary),
+      displayText(play?.updatedAt),
+    ]);
+  }
+
+  async function fetchPlayContents(ids) {
+    const unique = [...new Set(ids.map((id) => String(id)).filter(Boolean))];
+    const contents = new Map();
+    for (let index = 0; index < unique.length; index += 200) {
+      const chunk = unique.slice(index, index + 200);
+      const response = await api.contents(chunk);
+      const rows = Array.isArray(response) ? response : (response?.items || response?.contents || []);
+      rows.forEach((row) => {
+        const id = displayText(row?.id);
+        if (id) contents.set(id, row?.content == null ? '' : String(row.content));
+      });
+    }
+    return contents;
+  }
+
+  async function fetchApiSnapshot(targetVersion = '', options = {}) {
+    setDownloadProgress({ phase: 'checking', label: '静态数据包尚未更新，正在通过接口获取最新小剧场…' });
+    const data = await api.plays(Boolean(options.fresh));
+    const remote = normalizePlayList(data);
+    if (!remote.length) throw new Error('接口未返回可用的小剧场内容。');
+    const cachedById = new Map(allPlays.map((play) => [String(play.id), play]));
+    const changed = remote.filter((play) => {
+      const old = cachedById.get(String(play.id));
+      return !old || playMetaSignature(old) !== playMetaSignature(play) || !displayText(old.content);
+    });
+    const contents = await fetchPlayContents(changed.map((play) => play.id));
+    const changedIds = new Set(changed.map((play) => String(play.id)));
+    const items = remote.map((play) => {
+      const id = String(play.id);
+      const old = cachedById.get(id);
+      if (!changedIds.has(id) && old) return old;
+      const content = contents.has(id) ? contents.get(id) : (displayText(old?.content) || displayText(play.content));
+      const next = { ...play, content, contentPreview: content.slice(0, 160) };
+      if (old?.continuationsIncluded === true) {
+        next.continuations = Array.isArray(old.continuations) ? old.continuations : [];
+        next.continuationsIncluded = true;
+        next.continuationsComplete = old.continuationsComplete !== false;
+      }
+      return normalizePlay(next, false);
+    });
+    return { schemaVersion: 1, bundleVersion: String(targetVersion || ''), source: 'api', items };
+  }
+
   async function mergePendingPlays() {
     if (!Array.isArray(pendingPlays)) return;
     const cachedById = new Map(allPlays.map((play) => [String(play.id), play]));
@@ -693,6 +747,47 @@
     render();
     const nextList = panel?.querySelector('[data-list]');
     if (nextList) nextList.scrollTop = listScrollTop;
+  }
+
+  function locatePlayInList(playId) {
+    const id = String(playId || '');
+    if (!id) return;
+    if (!allPlays.some((play) => String(play.id) === id)) {
+      message('这篇小剧场已不在本地列表中。', 'info');
+      return;
+    }
+    preferenceView = 'all';
+    preferenceMenuOpen = false;
+    themeMenuOpen = false;
+    categoryFilter = '';
+    categoryDraft = '';
+    authorFilter = '';
+    authorDraft = '';
+    searchText = '';
+    searchDraft = '';
+    pageInput = '';
+    const items = visiblePlays();
+    const index = items.findIndex((play) => String(play.id) === id);
+    if (index < 0) {
+      message('没有在列表中找到这篇小剧场。', 'info');
+      return;
+    }
+    currentPage = Math.floor(index / pageSize) + 1;
+    listScrollTop = 0;
+    render();
+    const list = panel?.querySelector('[data-list]');
+    const target = [...(list?.querySelectorAll('[data-play-id]') || [])].find((node) => node.dataset.playId === id);
+    if (!list || !target) return;
+    const card = target.closest('.xjc-card-wrap') || target;
+    const listRect = list.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    list.scrollTop += targetRect.top - listRect.top - Math.max(0, (list.clientHeight - targetRect.height) / 2);
+    listScrollTop = list.scrollTop;
+    card.classList.remove('xjc-card-locate-flash');
+    void card.offsetWidth;
+    card.classList.add('xjc-card-locate-flash');
+    window.setTimeout(() => card.classList.remove('xjc-card-locate-flash'), 2200);
+    message('已定位到列表中的位置', 'info');
   }
 
   function cardIcon(name) {
@@ -781,14 +876,18 @@
       }
       const main = html('button', { class: 'xjc-card', type: 'button', 'data-play-id': id }, mainChildren);
       const status = getPlayStatus(id);
+      const locateButton = preferenceView === 'bookmarks'
+        ? iconButton('locate-play', 'fa-location-crosshairs', '在全部列表中定位', false, id)
+        : null;
       const utilityButtons = [
+        locateButton,
         iconButton('copy-play', 'fa-copy', '复制正文', false, id),
         iconButton('fill-play', 'fa-pen-to-square', '填入正文', false, id),
         iconButton('send-play', 'fa-paper-plane', '发送正文', false, id),
-      ];
+      ].filter(Boolean);
       const utility = html('div', { class: `xjc-card-utility${hideActions ? ' xjc-card-utility-float' : ''}` }, utilityButtons);
       if (hideActions) {
-        return html('article', { class: `xjc-card-wrap is-actions-hidden${hasContentLine ? '' : ' has-no-content-line'}` }, [
+        return html('article', { class: `xjc-card-wrap is-actions-hidden${hasContentLine ? '' : ' has-no-content-line'}${locateButton ? ' has-float-locate' : ''}` }, [
           main,
           utility,
         ]);
@@ -886,11 +985,16 @@
     return { ...bundle, items: normalizePlayList(bundle) };
   }
 
+  async function fetchManifest(options = {}) {
+    const manifest = options.manifest ?? await fetchStaticJson('/public-data/manifest.json', '', '', { signal: options.signal, headersTimeout: options.headersTimeout, idleTimeout: options.idleTimeout });
+    if (!manifest || Number(manifest.schemaVersion) !== 1 || !manifest.worlds || typeof manifest.worlds !== 'object' || (manifest.deltas != null && typeof manifest.deltas !== 'object')) throw new Error('数据包清单格式无效。');
+    return manifest;
+  }
+
   async function fetchBundleSnapshot(fromVersion = '', options = {}) {
     if (options.deltaOnly && !fromVersion) throw new Error('当前没有可用的增量数据包，请先下载全量包。');
     setDownloadProgress({ phase: 'checking', label: '正在检查小剧场数据更新…' });
-    const manifest = await fetchStaticJson('/public-data/manifest.json', '', '', { signal: options.signal, headersTimeout: options.headersTimeout, idleTimeout: options.idleTimeout });
-    if (!manifest || Number(manifest.schemaVersion) !== 1 || !manifest.worlds || typeof manifest.worlds !== 'object' || (manifest.deltas != null && typeof manifest.deltas !== 'object')) throw new Error('数据包清单格式无效。');
+    const manifest = await fetchManifest(options);
     const worldId = String(world()?.id ?? world()?.name ?? '');
     const entry = manifest?.worlds?.[worldId];
     if (!entry) throw new Error('当前世界没有可用数据包。');
@@ -980,6 +1084,7 @@
     login: (username, password) => request('/api/guest/login', { method: 'POST', body: JSON.stringify({ username, password }) }),
     logout: () => request('/api/guest/logout', { method: 'POST' }).catch(() => undefined),
     plays: (fresh = false) => request(`/api/plays${fresh ? '?fresh=1' : ''}`),
+    contents: (ids) => request('/api/plays/contents', { method: 'POST', body: JSON.stringify({ ids }) }),
     play: (id) => request(`/api/plays/${encodeURIComponent(id)}`),
     continuations: (playId, order = 'asc') => request(`/api/continuations?playId=${encodeURIComponent(playId)}&order=${order === 'desc' ? 'desc' : 'asc'}`),
   };
@@ -1747,6 +1852,7 @@
     const scope = cacheKey();
     let fallbackMessage = '';
     let saveWarning = '';
+    let apiUpdateNotice = '';
     if (!background) {
       panel.dataset.loaded = '';
       render();
@@ -1772,20 +1878,41 @@
       let nextPlays;
       let nextVersion;
       let bundleError = null;
+      let snapshotSource = 'bundle';
       try {
-        const bundle = await fetchBundleSnapshot(cacheVersion, {
-          onProgress: (loaded, total) => {
-            if (generation === sessionGeneration && scope === cacheKey()) setDownloadProgress({ loadedBytes: loaded, totalBytes: total });
-          },
-        });
-        nextPlays = normalizePlayList(bundle.items);
-        nextVersion = String(bundle.bundleVersion || check?.version || cacheVersion || '');
+        /* 静态数据包只在网站发布时重新生成:如果接口版本已经前进,但数据包仍停留在本地版本,
+         * 说明数据包还没跟上线上内容,继续拿旧包会误判「无更新」,这里直接改用接口补齐差异。 */
+        const manifest = await fetchManifest();
+        const worldId = String(world()?.id ?? world()?.name ?? '');
+        const entry = manifest.worlds?.[worldId];
+        if (!entry) throw new Error('当前世界没有可用数据包。');
+        const bundleStale = Boolean(check?.changed && check?.version && String(entry.version) !== String(check.version));
+        if (bundleStale) {
+          const apiSnapshot = await fetchApiSnapshot(check.version, { fresh: check.fresh });
+          nextPlays = normalizePlayList(apiSnapshot.items);
+          nextVersion = String(apiSnapshot.bundleVersion || check.version);
+          snapshotSource = 'api';
+        } else {
+          const bundle = await fetchBundleSnapshot(cacheVersion, {
+            manifest,
+            onProgress: (loaded, total) => {
+              if (generation === sessionGeneration && scope === cacheKey()) setDownloadProgress({ loadedBytes: loaded, totalBytes: total });
+            },
+          });
+          nextPlays = normalizePlayList(bundle.items);
+          nextVersion = String(bundle.bundleVersion || check?.version || cacheVersion || '');
+        }
       } catch (error) {
         bundleError = error;
         setDownloadProgress({ phase: 'error', label: `完整数据包下载失败：${error.message}` });
         throw error;
       }
       if (generation !== sessionGeneration || scope !== cacheKey() || disposed || !panel?.isConnected) return;
+      if (snapshotSource === 'api') {
+        apiUpdateNotice = force
+          ? '静态数据包尚未更新，已通过接口获取最新小剧场。'
+          : '静态数据包尚未更新，已通过接口检查新增小剧场。';
+      }
       if (force || cacheScope !== scope) {
         cacheBundleComplete = true;
         allPlays = nextPlays;
@@ -1804,7 +1931,14 @@
           message(saveWarning, 'error');
         }
         if (bundleError) message('已使用接口回退，完整数据包未下载成功。', 'info');
-        setDownloadProgress({ phase: bundleError ? 'fallback' : 'complete', label: bundleError ? '已使用接口回退，完整数据包未下载成功。' : '数据包已下载并保存。' });
+        setDownloadProgress({
+          phase: bundleError ? 'fallback' : 'complete',
+          label: bundleError
+            ? '已使用接口回退，完整数据包未下载成功。'
+            : snapshotSource === 'api'
+              ? '静态数据包尚未更新，已通过接口获取最新小剧场。'
+              : '数据包已下载并保存。',
+        });
       } else if (hasPlayChanges(allPlays, nextPlays)) {
         pendingPlays = nextPlays;
         pendingVersion = nextVersion;
@@ -1832,6 +1966,7 @@
       const completedPhase = downloadProgress.phase;
       render();
       if (fallbackMessage) message(fallbackMessage, 'info');
+      if (apiUpdateNotice) message(apiUpdateNotice, 'info');
       if (saveWarning) message(saveWarning, 'error');
       if (completedPhase !== 'fallback') clearDownloadProgress();
     }
@@ -1994,6 +2129,9 @@
         pageInput = '';
         listScrollTop = 0;
         render();
+      }
+      else if (action === 'locate-play') {
+        locatePlayInList(button.dataset.playId);
       }
       else if (action === 'toggle-bookmark' || action === 'toggle-favorite') {
         const id = button.dataset.playId || currentPlay?.id || '';
