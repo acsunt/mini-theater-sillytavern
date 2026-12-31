@@ -1,0 +1,260 @@
+/* ============================================================
+ * STPluginKit 样式：主题变量 + 视口根容器/面板骨架 + 悬浮球 + 魔法棒入口 + 主题菜单 + 按钮
+ * 类名前缀统一 stk-，与业务样式互不干扰。所有颜色走 --stk-* 变量，主题切换只改变量。
+ * ============================================================ */
+
+/* ---------- 1. 主题变量（默认：跟随酒馆深色） ---------- */
+.stk-root, .stk-settings {
+  --stk-bg: var(--SmartThemeBlurTintColor, var(--SmartThemeBodyColor, #222));
+  --stk-panel: #242225;
+  --stk-surface: #303034;
+  --stk-surface-hover: #3b3c46;
+  --stk-elevated: #2c2c33;
+  --stk-control-bg: #353943;
+  --stk-control-hover: #454b5a;
+  --stk-control-text: #f6f7fb;
+  --stk-on-accent: #10151d;
+  --stk-text: var(--SmartThemeBodyColor, #eee);
+  --stk-muted: var(--SmartThemeQuoteColor, #aaa);
+  --stk-border: var(--SmartThemeBorderColor, rgba(255,255,255,.2));
+  --stk-accent: var(--SmartThemeEmColor, #7eb6ff);
+  --stk-danger-bg: #542b33;
+  --stk-danger-text: #ffd9dc;
+  --stk-danger-border: #e27d86;
+  --stk-error: #ff8e8e;
+  color: var(--stk-text);
+  font-size: 14px;
+}
+/* 跟随酒馆 + 酒馆是浅色主题（theme.js 检测 --SmartThemeBodyColor 亮度后加的类） */
+.stk-root.stk-theme-tavern.stk-tavern-light, .stk-settings.stk-theme-tavern.stk-tavern-light {
+  --stk-bg: var(--SmartThemeBlurTintColor, #f1f0ee);
+  --stk-panel: #f7f6f4;
+  --stk-surface: #ffffff;
+  --stk-surface-hover: #ebe9e6;
+  --stk-elevated: #ffffff;
+  --stk-control-bg: #eceef2;
+  --stk-control-hover: #dfe3ea;
+  --stk-control-text: #1b1d22;
+  --stk-on-accent: #10151d;
+  --stk-text: var(--SmartThemeBodyColor, #242226);
+  --stk-muted: var(--SmartThemeQuoteColor, #66606a);
+  --stk-border: var(--SmartThemeBorderColor, rgba(0,0,0,.18));
+  --stk-accent: var(--SmartThemeEmColor, #2f6fde);
+  --stk-error: #b4232f;
+}
+/* 强制深色（不依赖酒馆变量，避免酒馆浅色主题把文字也染成浅色） */
+.stk-root.stk-theme-dark, .stk-settings.stk-theme-dark {
+  --stk-bg: #222226;
+  --stk-panel: #242225;
+  --stk-surface: #303034;
+  --stk-surface-hover: #3b3c46;
+  --stk-elevated: #2c2c33;
+  --stk-control-bg: #353943;
+  --stk-control-hover: #454b5a;
+  --stk-control-text: #f6f7fb;
+  --stk-on-accent: #10151d;
+  --stk-text: #eee;
+  --stk-muted: #aaa;
+  --stk-border: rgba(255,255,255,.2);
+  --stk-accent: #7eb6ff;
+  --stk-error: #ff8e8e;
+}
+/* 强制浅色 */
+.stk-root.stk-theme-light, .stk-settings.stk-theme-light {
+  --stk-bg: #f4f3f1;
+  --stk-panel: #faf9f7;
+  --stk-surface: #ffffff;
+  --stk-surface-hover: #ebe9e6;
+  --stk-elevated: #ffffff;
+  --stk-control-bg: #eceef2;
+  --stk-control-hover: #dfe3ea;
+  --stk-control-text: #1b1d22;
+  --stk-on-accent: #ffffff;
+  --stk-text: #242226;
+  --stk-muted: #68636d;
+  --stk-border: rgba(0,0,0,.18);
+  --stk-accent: #2f6fde;
+  --stk-danger-bg: #fbe7e9;
+  --stk-danger-text: #8f1f2a;
+  --stk-danger-border: #d98a93;
+  --stk-error: #b4232f;
+}
+
+/* hidden 必须能压过 display:flex（面板/球都用 flex/grid） */
+.stk-panel[hidden], .stk-floating-ball[hidden] { display: none !important; }
+
+/* ---------- 2. 视口根容器（overlay.js） ---------- */
+.stk-root {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  /* 原版酒馆/某些主题会给后代加 transform/filter/perspective 或全局缩放，这里强制清掉 */
+  transform: none !important;
+  perspective: none !important;
+  filter: none !important;
+  pointer-events: none;   /* 根容器铺满全屏但不拦截点击，只有子元素可点 */
+  box-sizing: border-box;
+}
+.stk-root > .stk-panel,
+.stk-root > .stk-floating-ball { pointer-events: auto; }
+
+/* ---------- 3. 面板骨架 ---------- */
+.stk-panel {
+  position: relative;      /* 相对 root 居中，不再用 fixed + translate(-50%,-50%) */
+  z-index: 1;
+  isolation: isolate;
+  top: auto; left: auto; right: auto; bottom: auto;
+  transform: none;
+  display: flex;
+  flex-direction: column;
+  width: min(440px, calc(100vw - 32px));
+  max-height: min(720px, calc(100dvh - 110px));
+  overflow: hidden;
+  overscroll-behavior: contain;
+  padding: 16px;
+  box-sizing: border-box;
+  border: 1px solid var(--stk-border);
+  border-radius: 12px;
+  background: var(--stk-panel) !important;
+  background-color: var(--stk-panel) !important;
+  opacity: 1;
+  box-shadow: 0 12px 40px rgba(0,0,0,.35);
+}
+/* 反色主题下酒馆可能给面板内文字/背景做半透明覆盖，用伪元素兜底不透明底色 */
+.stk-panel::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--stk-panel) !important;
+  pointer-events: none;
+}
+@media (max-width: 600px) {
+  .stk-panel {
+    width: calc(100vw - 16px);
+    max-height: min(calc(100dvh - 24px), 860px);
+    padding: 12px;
+    padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  }
+}
+
+/* ---------- 4. 通用头部 / 图标按钮 ---------- */
+.stk-header { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; position: relative; z-index: 10; margin-bottom: 14px; }
+.stk-icon-button {
+  display: grid;
+  place-items: center;
+  min-width: 34px;
+  min-height: 34px;
+  margin-left: 0;
+  padding: 4px 8px;
+  box-sizing: border-box;
+  border: 1px solid var(--stk-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--stk-text);
+  font-size: 1.1em;
+  line-height: 1;
+  cursor: pointer;
+}
+.stk-icon-button:hover, .stk-icon-button:focus-visible { color: var(--stk-accent); border-color: var(--stk-accent); }
+.stk-icon-button > span { color: currentColor; }
+.stk-icon-button.is-active { border-color: var(--stk-accent); background: color-mix(in srgb, var(--stk-accent) 18%, transparent); color: var(--stk-accent); }
+.stk-header .stk-icon-button { min-width: 30px; min-height: 30px; padding: 3px 5px; }
+.stk-close-button { min-width: 34px !important; min-height: 34px !important; padding: 0 !important; }
+.stk-close-button > span { pointer-events: none; }
+@media (max-width: 600px) {
+  .stk-header { gap: 2px; }
+  .stk-header .stk-icon-button { min-width: 28px; min-height: 30px; padding: 2px 4px; }
+  .stk-header .stk-close-button { min-width: 32px; min-height: 32px; padding: 0 !important; }
+}
+
+/* ---------- 5. 下拉菜单（主题菜单等） ---------- */
+.stk-menu-wrap { position: relative; display: flex; flex: 0 0 auto; align-items: center; }
+.stk-menu {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  right: 0;
+  left: auto;
+  display: grid;
+  gap: 2px;
+  min-width: 128px;
+  padding: 5px;
+  box-sizing: border-box;
+  border: 1px solid var(--stk-border);
+  border-radius: 9px;
+  background: var(--stk-elevated);
+  box-shadow: 0 8px 24px rgba(0,0,0,.42);
+}
+.stk-menu-item {
+  display: flex !important;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  margin: 0 !important;
+  padding: 6px 10px !important;
+  box-sizing: border-box;
+  border: 1px solid transparent !important;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--stk-text) !important;
+  font-size: .9em;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.stk-menu-item:hover, .stk-menu-item:focus-visible { background: var(--stk-surface-hover); border-color: var(--stk-border) !important; }
+.stk-menu-item.is-active { background: color-mix(in srgb, var(--stk-accent) 20%, transparent); border-color: var(--stk-accent) !important; color: var(--stk-accent) !important; }
+.stk-menu-item > span:first-child { width: 15px; text-align: center; }
+
+/* ---------- 6. 悬浮球（floating-ball.js，挂在 .stk-root 内，用 absolute） ---------- */
+.stk-floating-ball {
+  position: absolute;
+  z-index: 1;
+  right: 20px;
+  bottom: 24px;
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--stk-border);
+  border-radius: 50%;
+  background: var(--stk-panel);
+  color: var(--stk-text);
+  box-shadow: 0 4px 16px rgba(0,0,0,.3);
+  cursor: pointer;
+  touch-action: none;        /* 拖拽时不触发页面滚动 */
+  user-select: none;
+}
+.stk-floating-ball svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.stk-floating-ball:hover, .stk-floating-ball:focus-visible { outline: 2px solid var(--SmartThemeEmColor, #7eb6ff); }
+.stk-floating-ball.is-dragging { cursor: grabbing; }
+
+/* ---------- 7. 魔法棒入口（wand.js，在 #extensionsMenu 里复用酒馆原生类名） ---------- */
+[data-stk-wand-entry] { font-size: inherit; line-height: inherit; cursor: pointer; }
+[data-stk-wand-entry] .extensionsMenuExtensionButton { flex: 0 0 auto; }
+
+/* ---------- 8. 设置抽屉内通用控件（settings-drawer.js） ---------- */
+.stk-settings { display: grid; gap: 10px; }
+.stk-settings-toggle { cursor: pointer; }
+.stk-settings-toggle > b { font-size: inherit; line-height: inherit; }
+.stk-setting-label { display: flex; align-items: center; gap: 8px; }
+.stk-setting-label > span { flex: 1; }
+.stk-settings button {
+  border: 1px solid var(--stk-border);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 7px 10px;
+}
