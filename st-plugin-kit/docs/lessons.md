@@ -74,6 +74,18 @@
 - 图标优先 FontAwesome（酒馆已加载）或内联 SVG，不引外部依赖。
 - `manifest.json` 的 `minimum_client_version` 按实际用到的最小版本填（本套件用到的都是 1.15+ 已有能力）。
 
-## 11. 测试写法（参考原项目 `test/index.test.js`）
+## 11. 悬浮球图标要按插件功能自绘
+
+- 不要直接用套件里的默认图标（星星/通用符号），每个插件应根据自身功能重新画一个专属的内联 SVG 图标，让用户一眼看出入口是干什么的。
+- 图标用 `viewBox="0 0 48 48"`、`fill="none" stroke="currentColor"`、`stroke-width` 2~2.5、`stroke-linecap/linejoin="round"`，尺寸交给 CSS（约 24~26px），自动跟随主题文字色；不引外部图片或图标库。绘制时注意在 48 网格内留出约 6~8 的安全边距，小尺寸下描边仍清晰。
+- 原项目「不知名小剧场」的悬浮球用的是「场记板 + 播放三角」的组合线稿，可作参考。
+
+## 12. 扩展设置里的「文字 + 下拉框/输入框」行布局
+
+- 扩展列表（`#extensions_settings2` / `#extensions_settings`）中的设置行保持一行横排：左侧说明文字横向排列、不换行不竖排，右侧下拉框/输入框保持较短的合适宽度，不要被拉成整行。
+- 行容器用 `display: flex; align-items: center; gap: 8px`；左侧文字 `flex: 1 1 auto; min-width: 0; white-space: nowrap`（或允许在极窄屏省略号），右侧控件 `flex: 0 0 auto` 并设固定上限宽度（如输入框 `width: min(240px, 100%); max-width: 240px; box-sizing: border-box`，下拉框按选项内容给 `min-width` 而不设 100%）。
+- 避免用 `display: grid` 等分列或给控件 `flex: 1`/`width: 100%`，否则文字被挤成竖排或控件占满整行。
+
+## 13. 测试写法（参考原项目 `test/index.test.js`）
 
 原项目用 `node --test` 对 `index.js` / `style.css` 做**源码正则断言**（无 DOM 环境）。抽到套件后同样的断言应针对 `st-plugin-kit/js/*.js` 和 `css/kit.css`，可作为回归保护；真正验证交互仍需在酒馆里加载。若要把测试迁进套件，建议用 jsdom 或 Playwright 做行为测试而不是继续堆源码正则。
